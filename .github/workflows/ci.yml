@@ -1,7 +1,15 @@
 name: ci
-on: [push, pull_request]
+# Each push or PR: the whole suite, under a minute; a docs-only change runs nothing. Tags and manual runs always run.
+# Every job has a 5-minute budget and fails past it.
+on:
+  push:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 jobs:
   test:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
