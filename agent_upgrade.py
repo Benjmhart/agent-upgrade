@@ -944,10 +944,11 @@ def restart(pane):
             echo(f"skip {pane}: the prompt holds a draft: {' '.join(b)[:40]!r}")
             return 2
         new, old = os.path.basename(U["cur"]), os.path.basename(exe(pid))
-        ok, r = say(pane, ASK % (f"Claude Code {new} is installed; this session still runs {old}." if new != old else
-                                 "This session runs in Claude's background daemon behind a viewer, where some keys "
+        ok, r = say(pane, ASK % ("This session runs in Claude's background daemon behind a viewer, where some keys "
                                  "(ctrl+enter) and /restart do not work; agent-upgrade moves it back to an ordinary "
-                                 "session in this pane."))
+                                 "session in this pane." if pane in BG else
+                                 f"Claude Code {new} is installed; this session still runs {old}." if new != old else
+                                 "agent-upgrade is restarting this session."))   # the last: a forced (test) run only
         if ok:
             touch(f"ask-{pid}")
             echo(f"asked {pane} to wind down (shells, subagents, loop) at a safe point")

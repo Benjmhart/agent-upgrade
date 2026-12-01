@@ -1,8 +1,11 @@
 # agent-upgrade
 
+![Two Claude Code agents on 2.1.332 in herdr: the idle one restarts onto 2.1.333 at once; the busy one finishes its build, answers RESTART-READY, and restarts on the next pass, in the same conversation (2x speed)](docs/demo.gif)
+
 Claude Code updates itself, but every session already running keeps the old version until it restarts. With a dozen
 agents in terminal panes, some looping and some on Remote Control, restarting them by hand is a chore, and doing it
 blindly loses work. agent-upgrade restarts them gracefully:
+
 
 - It waits until a session is idle with an empty input box. It never types over a draft or into Claude's agent view.
 - A busy or looping session is asked to wind down at its next safe point: finish or stop its shells, subagents and
