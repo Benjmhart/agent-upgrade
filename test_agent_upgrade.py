@@ -268,4 +268,27 @@ try:
     assert [r[0] for r in _rows] == ["T1"], _rows
 finally:
     au.parked_sessions = _ps
+# a pane whose restart failed waits 1 h, then 2, 4, 8 h; a new version or a success clears it (carbon 2026-12-04)
+_st, _cur, _tt = au.CR_STATE, au.U.get("cur"), au.time.time
+try:
+    au.CR_STATE, au.U["cur"] = tempfile.mkdtemp(), "/v/2.1.336"
+    _now = [1000000.0]; au.time.time = lambda: _now[0]
+    assert au.backoff("w3:p1") == ""
+    au.backoff("w3:p1", True); assert "1 time;" in au.backoff("w3:p1")
+    _now[0] += 3601; assert au.backoff("w3:p1") == ""
+    au.backoff("w3:p1", True); _now[0] += 3601; assert "2 times" in au.backoff("w3:p1")
+    _now[0] += 3600; assert au.backoff("w3:p1") == ""
+    for _ in range(5): au.backoff("w3:p1", True)
+    _now[0] += 7 * 3600; assert au.backoff("w3:p1")   # capped at 8 h
+    _now[0] += 3601; assert au.backoff("w3:p1") == ""
+    au.U["cur"] = "/v/2.1.337"; au.backoff("w3:p1", True); assert "1 time;" in au.backoff("w3:p1")
+    au.backoff("w3:p1", False); assert au.backoff("w3:p1") == ""
+    # signed out: `claude auth status` says loggedIn false; anything else counts as signed in
+    _sh = os.path.join(au.CR_STATE, "claude"); _sh_t = "#!/bin/sh\necho '{\"loggedIn\": %s}'\n"
+    open(_sh, "w").write(_sh_t % "false"); os.chmod(_sh, 0o755); au.U["cur"] = _sh
+    assert au.signed_out()
+    open(_sh, "w").write(_sh_t % "true"); assert not au.signed_out()
+    au.U["cur"] = "/nonexistent"; assert not au.signed_out()
+finally:
+    au.CR_STATE, au.U["cur"], au.time.time = _st, _cur, _tt
 print("ok")

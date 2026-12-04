@@ -26,6 +26,8 @@ blindly loses work. agent-upgrade restarts them gracefully:
 - A session moved into Claude's background daemon and shown in a pane through `claude attach` (ctrl+b during a turn
   does this) is brought back to an ordinary session in that pane on every pass, whatever its version, with the same
   wind-down ask: in a viewer ctrl+enter and `/restart` do not work.
+- A pane whose restart failed is tried again 1 hour later, then after 2, 4 and 8 hours, until the next Claude
+  version. A machine where Claude Code is signed out is skipped with one line: signed out, Claude has no `/restart`.
 - The submit key is alt+enter when bound (an attach viewer drops ctrl+enter), then shift+enter, ctrl+enter, enter.
 - Each upgrade round ends with one report: every session that was outdated, upgraded or not and why. It is written
   to `<state>/rounds/<version>.txt`, logged, and shown as a herdr notification. It is sent when none is left waiting,

@@ -906,6 +906,41 @@ def fail(pane, why_not):
     return 1
 
 
+def signed_out():
+    """True when `claude auth status` says this machine's Claude Code is signed out. Unknown counts as signed in."""
+    try:
+        out = subprocess.run([U["cur"], "auth", "status"], capture_output=True, text=True, timeout=20).stdout
+        return json.loads(out).get("loggedIn") is False
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+
+
+def backoff(pane, failed=None):
+    """A pane whose restart failed is retried 1 h later, then 2, 4, 8 h, while the installed version stays the same
+    (carbon 2026-12-04: every 10-minute pass failed again). With failed: record the pass's outcome. Without: why the
+    pane is held now ("at 08:40, 3 times; next try 12:40"), or ""."""
+    f = os.path.join(CR_STATE, "failed-" + pane.replace(":", "_").replace("/", "_"))
+    ver = os.path.basename(U["cur"])
+    try:
+        v, n, t = open(f).read().split()
+        n, t = int(n), float(t)
+    except (OSError, ValueError):
+        v, n, t = "", 0, 0.0
+    if v != ver:
+        n = 0
+    if failed is None:
+        nxt = t + 3600 * 2 ** min(n - 1, 3)
+        if not n or time.time() >= nxt:
+            return ""
+        hm = lambda x: time.strftime("%H:%M", time.localtime(x))
+        return f"at {hm(t)}, {n} time{'s' * (n > 1)}; next try {hm(nxt)}"
+    if failed:
+        open(f, "w").write(f"{ver} {n + 1} {time.time()}\n")
+    elif os.path.exists(f):
+        os.remove(f)
+    return ""
+
+
 def restart(pane):
     """0 restarted (/restart), 2 skipped (draft, busy, a loop asked to pause), 1 failed (reported, never exited)."""
     st = lambda n: os.path.join(CR_STATE, n)
@@ -1231,10 +1266,20 @@ def upgrade(dry):
     have = bool(shutil.which(HERDR) or shutil.which("tmux"))
     done = busy = failed = 0
     outcome = {}   # pane -> "upgraded" | "waiting"
+    if stale and have and not dry and signed_out():
+        # carbon 2026-12-04: a signed-out Claude lists no /restart, so every pass failed on every pane (100 a day)
+        echo(f"Claude Code is signed out on this machine (claude auth status): it has no /restart until you /login "
+             f"in any session; {len(stale)} session(s) wait, nothing typed")
+        stale = {}
     if stale and have:
         for pane, ver in stale.items():
-            s = status(pane)
             outcome[pane] = "waiting"
+            held = backoff(pane)
+            if held and not dry:
+                echo(f"skip {pane}: it failed {held}")
+                busy += 1
+                continue
+            s = status(pane)
             if s not in ("idle", "done", "working"):
                 busy += 1
                 U.setdefault("last", {})[pane] = f"{pane} is {s or 'in an unknown state'} (a question for you, or no hooks)"
@@ -1252,6 +1297,8 @@ def upgrade(dry):
                 done += 1
             elif r == 1:
                 failed += 1
+            if r in (0, 1):   # a skip (draft, busy) neither holds the pane nor clears its hold
+                backoff(pane, r == 1)
     if not dry and have:
         round_report(stale, outcome)
     if done and not dry:
