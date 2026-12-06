@@ -131,3 +131,4 @@ Standard library only. MIT.
 - [agent-refresh](https://github.com/Benjmhart/agent-refresh): an agent low on context saves its handoff, gets a fresh context, and carries on
 - [agent-decide](https://github.com/Benjmhart/agent-decide): every question your agents are waiting on, on every machine, answered from one screen
 - [point-here](https://github.com/Benjmhart/point-here): Claude in Chrome points at what you must click, instead of describing it
+- [browser-steering](https://github.com/Benjmhart/browser-steering): your agent drives a browser faster, more accurately and on far fewer tokens
