@@ -247,7 +247,7 @@ ASK = ("[agent-upgrade] %s At your next safe point "
        "finish or TaskStop your subagents and monitors, stop any servers or other processes you launched, and stop your "
        "loop if you have one (ScheduleWakeup with stop: true; CronDelete your recurring cron jobs). Then end that reply "
        "with one line exactly: RESTART-READY, followed by the /loop command that restarts your loop as it was if you "
-       "had one (e.g. RESTART-READY /loop /next-story:bmad-pony). agent-upgrade then restarts this session on the new "
+       "had one (e.g. RESTART-READY /loop 30m check CI). agent-upgrade then restarts this session on the new "
        "version, as an ordinary session in its pane (Remote Control and that /loop come back). If work is running now, carry on and do this when it is done.")
 LEFT = ("[agent-upgrade] You said RESTART-READY, but %s. Close %s gracefully (let it finish, or stop it cleanly; "
         "TaskStop what you started in the background), save anything it was producing. Check your background tasks "
@@ -322,7 +322,7 @@ def pane_exists(pane):
 def keybindings(kb):
     """(accept, submit) from keybindings.json's content. Submit: the first of ctrl/shift/alt+enter, enter whose first
     Chat binding is chat:submit (enter may be chat:newline), else enter. Accept: the first Autocomplete key bound to
-    autocomplete:accept, else tab (the slash menu ignores submit until its entry is accepted, 2026-11-08)."""
+    autocomplete:accept, else tab (the slash menu ignores submit until its entry is accepted)."""
     blocks = [b for b in (kb.get("bindings") or []) if isinstance(b, dict)] if isinstance(kb, dict) else []
     chat = [b["bindings"] for b in blocks if b.get("context") == "Chat" and isinstance(b.get("bindings"), dict)]
     submit = next((k for k in ("alt+enter", "shift+enter", "ctrl+enter", "enter")
@@ -339,7 +339,7 @@ def rules(lines):
 
 def box_text(ansi):
     """The input box's text from an ANSI screen: lines between the last two rules (─), dim SGR-2 text dropped (Claude
-    Code's greyed suggestion, not a draft), prompt mark "❯" + NBSP and blanks stripped (2026-11-08: a check for
+    Code's greyed suggestion, not a draft), prompt mark "❯" + NBSP and blanks stripped (without that, a check for
     "❯ /restart" never matched, so every pass typed another /restart)."""
     lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", re.sub(r"\x1b\[2m[^\x1b\n]*", "", l)) for l in ansi.split("\n")]
     r = rules(lines)
@@ -358,9 +358,8 @@ def box(pane):
 
 def agent_view(text):
     """Claude's agent view (`claude agents`: the Needs input / Completed list, its own "describe a task" box): no
-    /restart there ("isn't available in agent view"), and a prompt typed there starts a new session. One session
-    sat in it 2026-11-20 17:33 to 11-21: ~100 passes typed /restart, four were left stacked in its box. Its footer,
-    seen in herdr-sandbox on 2.1.330 (2026-11-21)."""
+    /restart there ("isn't available in agent view"), and a prompt typed there starts a new session. A session
+    left in it had /restart typed on every pass, stacked in its box. Its footer, as of 2.1.330."""
     return "ctrl+x to remove all" in text or "describe a task for a new session" in text
 
 
@@ -460,13 +459,13 @@ def ppid(pid):
 
 def claude_pid(pane):
     """The pane's own session: a claude whose parent is a shell. Claude's daemon and its background workers carry the
-    pane id of whichever pane started the daemon (personal-comms, 2026-11-23), so the pane id alone is not enough."""
+    pane id of whichever pane started the daemon, so the pane id alone is not enough."""
     return next((p for p in pids() if pane_of(p) == pane and exe(p).startswith(VDIR + "/") and comm(ppid(p)) in SHELLS), "")
 
 
 def viewing(pid):
     """The short id of the daemon background session this pane's claude shows (agent view's attach), or "". /restart
-    isn't offered there: the session runs in Claude's daemon, which upgrades its own workers (2026-11-23)."""
+    isn't offered there: the session runs in Claude's daemon, which upgrades its own workers."""
     a = argv(pid)
     if "attach" in a[1:-1]:
         return a[a.index("attach") + 1][:8]
@@ -540,7 +539,7 @@ OPT_VALUE = {"--permission-mode", "--model", "--effort", "--agent", "--add-dir",
 def foreground(pane, wid, sid):
     """A daemon session: `claude stop`, then `claude --resume` in the pane, so it runs in the pane's own terminal on the
     installed version. An attach viewer passes keys through the daemon's terminal, where ctrl+enter never arrives
-    (herdr-sandbox 2026-11-23: it submitted after a stop + resume, not through `claude attach`), and an ordinary
+    (it submitted after a stop + resume, not through `claude attach`), and an ordinary
     session takes /restart next time. Remote Control and the /loop come back as after a /restart."""
     old = session_pid(pane)
     rc = bool(bridge(old))
@@ -568,7 +567,7 @@ def foreground(pane, wid, sid):
 def to_shell(pane):
     """Bring the pane back to its shell once its session is stopped: a `claude attach` viewer exits by itself ("Session
     ... has exited"); one that drops to agent view is left by ctrl+c twice (its footer says so), only with its box
-    empty (the "describe a task" placeholder showing). Both seen 2026-11-23."""
+    empty (the "describe a task" placeholder showing)."""
     for _ in range(30):
         scr = screen(pane)
         if shell_fg(pane) and not claude_pid(pane):
@@ -746,7 +745,7 @@ def say(pane, text):
     for _ in range(10):
         time.sleep(1)
         s = status(pane)
-        if s in ("working", "blocked") and not box(pane):   # 00:30 2026-11-19: "working" for a moment, /loop left unsent
+        if s in ("working", "blocked") and not box(pane):   # "working" only for a moment: /loop left unsent
             return True, ""
     return False, f"typed but the agent did not start (still {s or '?'})"
 
@@ -847,7 +846,7 @@ def rc_slash(pane):
 
 def rc_off(pane, pid):
     """Remote Control's dialog (Disconnect this session / Show QR code / Continue, Continue selected): up to "Disconnect
-    this session", Enter; True once the session file has no bridgeSessionId (rehearsed 2.1.327, 2026-11-18)."""
+    this session", Enter; True once the session file has no bridgeSessionId (as of 2.1.327)."""
     if not rc_slash(pane):
         echo(f"note {pane}: no /remote-control in its menu")
         return False
@@ -917,7 +916,7 @@ def signed_out():
 
 def backoff(pane, failed=None):
     """A pane whose restart failed is retried 1 h later, then 2, 4, 8 h, while the installed version stays the same
-    (carbon 2026-12-04: every 10-minute pass failed again). With failed: record the pass's outcome. Without: why the
+    (otherwise every 10-minute pass fails again). With failed: record the pass's outcome. Without: why the
     pane is held now ("at 08:40, 3 times; next try 12:40"), or ""."""
     f = os.path.join(CR_STATE, "failed-" + pane.replace(":", "_").replace("/", "_"))
     ver = os.path.basename(U["cur"])
@@ -957,8 +956,8 @@ def restart(pane):
     # /restart for background work, or loops is asked once to wind down at a safe point and say RESTART-READY (a
     # READY counts only after this pid was asked: an old one in the transcript is not an answer).
     ready = ls.startswith("ready") and pid and os.path.exists(st(f"ask-{pid}"))
-    # "refused for background work" holds a session for an hour, not for its whole life (checked by existence, it held
-    # carbon's trstn-meta for 3 days with an old ask beside it: station-maintenance, arch-bootstrap f26693f)
+    # "refused for background work" holds a session for an hour, not for its whole life (checked by existence, an old ask
+    # beside it held a session for days)
     bg = pid and os.path.exists(st(f"bg-{pid}")) and time.time() - os.path.getmtime(st(f"bg-{pid}")) < 3600
     again = pid and os.path.exists(st(f"again-{pid}"))   # asked a second time: no /restart before its new READY
     if not ready and (status(pane) == "working" or why or bg or again or ls.startswith("active")):
@@ -992,13 +991,13 @@ def restart(pane):
         return 1
     if ready and status(pane) == "working":
         # A READY, then a new turn (the user wrote to it): its shells are that turn's work, not leftovers, and respawn
-        # would cut the turn. 2026-11-23 22:30: this killed the herdr-plugins session's own running command.
+        # would cut the turn (it once killed a session's own running command).
         echo(f"skip {pane}: RESTART-READY, but it is working again; restarted when idle")
         return 2
     left = holders(pid) if ready and own_shells(pid) else ""
     if left or (ready and bg):
-        # Left running after its READY (mlabs-marketing, 2026-11-23: an eza of 56 h), or /restart refused for
-        # background work: named back to the agent to close gracefully. Never killed (Ben, 2026-11-23).
+        # Left running after its READY (a shell can run for days), or /restart refused for background work: named
+        # back to the agent to close gracefully. Never killed.
         what = (f"these shells of yours are still running: {left}", "them") if left else (
             "Claude refused to restart because work is still running in the background (it shows in /tasks)", "it")
         ok, r = say(pane, LEFT % what)
@@ -1042,8 +1041,8 @@ def restart(pane):
         sel = menu_sel(screen(pane))
         if sel == "/restart":
             break
-        # a claude without /restart highlights the nearest match (/deep-research, 2026-11-08); one
-        # 2026-11-19 highlighted nothing just after Remote Control's dialog closed: one more try 3 s later
+        # a claude without /restart highlights the nearest match (/deep-research); one
+        # pass highlighted nothing just after Remote Control's dialog closed: one more try 3 s later
         key(pane, "c-c")
         if attempt == 2:
             return cannot(f"no /restart in its menu (highlighted: {sel or 'nothing'})")
@@ -1093,7 +1092,7 @@ def argv(pid):
 
 def refused(scr):
     """The refusal under the last `❯ /restart`, or "". Claude redraws a repeated refusal in place on the same line, so
-    counting refusal lines missed one (2026-11-19)."""
+    counting refusal lines missed one."""
     ls = [l for l in scr.split("\n") if l.strip()]
     at = [i for i, l in enumerate(ls) if l.lstrip().startswith("❯ /restart")]
     return next((l.strip() for l in ls[at[-1] + 1:at[-1] + 4] if "Can't restart while" in l), "") if at else ""
@@ -1115,7 +1114,7 @@ def holders(pid):
 
 def settled(pane, sid, cmd):
     """/restart started the new claude; count it only if it is still there 15 s later. One exited
-    within seconds (17:21 2026-11-19) and the pane sat at its shell for 17 min: one that dropped to its shell is
+    within seconds and the pane sat at its shell for 17 min: one that dropped to its shell is
     resumed there (a relaunch, not an exit)."""
     time.sleep(15)
     if claude_pid(pane):
@@ -1267,7 +1266,7 @@ def upgrade(dry):
     done = busy = failed = 0
     outcome = {}   # pane -> "upgraded" | "waiting"
     if stale and have and not dry and signed_out():
-        # carbon 2026-12-04: a signed-out Claude lists no /restart, so every pass failed on every pane (100 a day)
+        # a signed-out Claude lists no /restart, so every pass failed on every pane (100 a day)
         echo(f"Claude Code is signed out on this machine (claude auth status): it has no /restart until you /login "
              f"in any session; {len(stale)} session(s) wait, nothing typed")
         stale = {}
@@ -1318,7 +1317,7 @@ def upgrade(dry):
 def round_report(stale, outcome):
     """Each upgrade round (one installed version) ends with one report: every session that was outdated, upgraded or
     not and why. It is sent when none is left waiting, or once the wait limit has passed (those left are flagged then):
-    no session stays on an old version without the user hearing of it (Ben, 2026-11-23)."""
+    no session stays on an old version without the user hearing of it."""
     ver = os.path.basename(U["cur"])
     f = os.path.join(CR_STATE, f"round-{ver}.json")
     try:

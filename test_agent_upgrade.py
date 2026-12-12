@@ -21,15 +21,15 @@ assert "t3" not in mem and "t1" in mem
 au.save(mem); assert au.load() == mem
 # --- upgrade (the claude-restart port): the pure parts
 import json, time
-ben = {"bindings": [{"context": "Chat", "bindings": {"enter": "chat:newline", "alt+enter": "chat:submit", "shift+enter": "chat:submit", "ctrl+enter": "chat:submit"}},
+kb = {"bindings": [{"context": "Chat", "bindings": {"enter": "chat:newline", "alt+enter": "chat:submit", "shift+enter": "chat:submit", "ctrl+enter": "chat:submit"}},
                     {"context": "Autocomplete", "bindings": {"alt+enter": "autocomplete:accept"}}]}
-assert au.keybindings(ben) == ("alt+enter", "alt+enter")   # alt+enter: an attach viewer drops ctrl+enter
+assert au.keybindings(kb) == ("alt+enter", "alt+enter")   # alt+enter: an attach viewer drops ctrl+enter
 assert au.keybindings({}) == ("tab", "enter") and au.keybindings([]) == ("tab", "enter")
 assert au.keybindings({"bindings": [{"context": "Chat", "bindings": {"ctrl+enter": "chat:newline", "shift+enter": "chat:submit"}}]}) == ("tab", "shift+enter")
 # the first Chat block that binds a key decides it: a later block's chat:submit does not count
 assert au.keybindings({"bindings": [{"context": "Chat", "bindings": {"ctrl+enter": "chat:newline"}}, {"context": "Chat", "bindings": {"ctrl+enter": "chat:submit"}}]})[1] == "enter"
 
-RULE = "\x1b[0m\x1b[38;2;189;147;249m" + "─" * 40 + " tax-prep 🐺 ─\x1b[0m\r"
+RULE = "\x1b[0m\x1b[38;2;189;147;249m" + "─" * 40 + " docs-site 🐺 ─\x1b[0m\r"
 RULE2 = "\x1b[0m\x1b[38;2;189;147;249m" + "─" * 60 + "\x1b[0m\r"
 STATUS = "  \x1b[0m\x1b[1m\x1b[38;5;3mINSERT\x1b[0m · ctx 68%\r"
 scr = lambda *box: "\n".join(["old " + "─" * 3, RULE2, "\x1b[0m✻ Baked for 9s\x1b[0m\r", RULE, *box, RULE2, STATUS])
@@ -52,21 +52,21 @@ wake = lambda **i: {"type": "tool_use", "name": "ScheduleWakeup", "input": i}
 text = lambda t: {"type": "text", "text": t}
 ls = au.loop_state_lines
 assert ls([]) == "none" and ls(["not json", j("user", "plain")]) == "none"
-assert ls([j("assistant", wake(prompt="/loop /next-story:bmad-pony", delaySeconds=60))]) == "active /loop /next-story:bmad-pony"
+assert ls([j("assistant", wake(prompt="/loop /babysit-prs", delaySeconds=60))]) == "active /loop /babysit-prs"
 assert ls([j("assistant", wake(prompt="<<autonomous-loop>> go"))]) == "active /loop"
 assert ls([j("assistant", wake(prompt="/loop x")), j("assistant", wake(stop=True))]) == "none"
 assert ls([j("assistant", {"type": "tool_use", "name": "CronCreate", "input": {"cron": "*/5 * * * *"}})]) == "active"
 assert ls([j("assistant", {"type": "tool_use", "name": "CronCreate", "input": {"durable": True}})]) == "none"
-assert ls([j("assistant", wake(prompt="/loop a")), j("assistant", text("done.\nRESTART-READY /loop /next-story:bmad-pony lane-2`"))]) == "ready /loop /next-story:bmad-pony lane-2"
+assert ls([j("assistant", wake(prompt="/loop a")), j("assistant", text("done.\nRESTART-READY /loop /babysit-prs lane-2`"))]) == "ready /loop /babysit-prs lane-2"
 assert ls([j("user", text("RESTART-READY /loop x"))]) == "none"               # only the agent's own reply counts
 assert ls([j("assistant", text("RESTART-READY /loopy"))]) == "none"
-# 2026-11-19: a one-shot reminder is no loop; CronDelete ends one; a bare RESTART-READY (no loop) is ready
+# a one-shot reminder is no loop; CronDelete ends one; a bare RESTART-READY (no loop) is ready
 assert ls([j("assistant", {"type": "tool_use", "name": "CronCreate", "input": {"recurring": False}})]) == "none"
 cron = j("assistant", {"type": "tool_use", "name": "CronCreate", "input": {}})
 assert ls([cron]) == "active"
 assert ls([cron, j("assistant", {"type": "tool_use", "name": "CronDelete", "input": {"id": "x"}})]) == "none"
 assert ls([j("assistant", text("done.\nRESTART-READY"))]) == "ready"
-# 2026-11-23: asked again after its READY (refused for background work): wait for a new READY; a first ask keeps a loop
+# asked again after its READY (refused for background work): wait for a new READY; a first ask keeps a loop
 ready = j("assistant", text("RESTART-READY /loop /x"))
 again = json.dumps({"message": {"role": "user", "content": "[agent-upgrade] /restart was refused: ..."}})
 assert ls([ready, again]) == "none"
@@ -170,7 +170,7 @@ try:
 finally:
     au.CR_STATE = _st
 
-# 2026-11-23: after RESTART-READY, the session's leftover Bash-tool shells (and their children) are found, to be named
+# after RESTART-READY, the session's leftover Bash-tool shells (and their children) are found, to be named
 # back to the agent (never killed)
 kid = subprocess.Popen(["sh", "-c", ": shell-snapshots; sleep 60 & wait"])
 time.sleep(0.3)
@@ -184,7 +184,7 @@ plain = subprocess.Popen(["sleep", "60"])   # not a Bash-tool shell: left alone
 assert au.own_shells(os.getpid()) == []
 plain.kill(); plain.wait()
 
-# 2026-11-23: a pane that shows a daemon background session (agent view's attach) is recognised
+# a pane that shows a daemon background session (agent view's attach) is recognised
 _c = au.CLAUDE
 try:
     au.CLAUDE = tempfile.mkdtemp()
@@ -221,9 +221,9 @@ _c = au.CLAUDE
 try:
     au.CLAUDE = tempfile.mkdtemp(); os.makedirs(os.path.join(au.CLAUDE, "daemon"))
     json.dump({"workers": {"8711": {"dispatch": {"respawnFlags": ["--reply-on-resume", "--permission-mode", "auto",
-               "--model", "opus", "Wait for my next message."], "seed": {"name": "herdr-plugins 🐺"}}}}},
+               "--model", "opus", "Wait for my next message."], "seed": {"name": "api-server 🐺"}}}}},
               open(os.path.join(au.CLAUDE, "daemon", "roster.json"), "w"))
-    assert au.fg_cmd("8711", "s-1") == "claude --resume s-1 --name 'herdr-plugins 🐺' --permission-mode auto --model opus"
+    assert au.fg_cmd("8711", "s-1") == "claude --resume s-1 --name 'api-server 🐺' --permission-mode auto --model opus"
     assert au.fg_cmd("none", "s-2") == "claude --resume s-2"
 finally:
     au.CLAUDE = _c
@@ -236,7 +236,7 @@ try:
     flagged, sent = [], []
     au.flag = flagged.append
     au.h = lambda *a, **k: (sent.append(a), (True, "{}"))[1]
-    au.ws_name = lambda pane: {"%1": "castiron", "%2": "tax-prep"}[pane]
+    au.ws_name = lambda pane: {"%1": "web-app", "%2": "docs-site"}[pane]
     au.pane_exists = lambda pane: True
     au.U["last"] = {"%1": "skip %1: asked to wind down; waiting for its RESTART-READY"}
     au.round_report({"%1": "2.1.330", "%2": "2.1.330"}, {"%1": "waiting", "%2": "upgraded"})
@@ -245,14 +245,14 @@ try:
     au.round_report({"%1": "2.1.330"}, {"%1": "waiting"})
     rep = open(os.path.join(au.CR_STATE, "rounds", "2.1.331.txt")).read()
     assert flagged == ["%1"] and len(sent) == 1, (flagged, sent)
-    assert "1 of 2 sessions upgraded" in rep and "tax-prep: 2.1.330 -> 2.1.331" in rep, rep
-    assert "castiron: still 2.1.330 (flagged): skip %1: asked to wind down" in rep, rep
+    assert "1 of 2 sessions upgraded" in rep and "docs-site: 2.1.330 -> 2.1.331" in rep, rep
+    assert "web-app: still 2.1.330 (flagged): skip %1: asked to wind down" in rep, rep
     au.round_report({"%1": "2.1.330"}, {"%1": "waiting"})
     assert len(sent) == 1                                            # one report per round
 finally:
     au.CR_STATE, au.flag, au.h, au.ws_name, au.pane_exists, au.U["cur"], au.MAX_WAIT = _st, _f, _h, _ws, _pe, _cur, _mw
     au.HERDR = _hb
-# a loop's passes read the settings file afresh: one taken from it is not passed on (TELL removed, 2026-11-25)
+# a loop's passes read the settings file afresh: one taken from it is not passed on (TELL removed)
 _d = tempfile.mkdtemp(); os.makedirs(os.path.join(_d, "agent-upgrade"))
 open(os.path.join(_d, "agent-upgrade", "env"), "w").write("AGENT_UPGRADE_TELL=/x\n")
 _o = subprocess.run([sys.executable, "-c", "import agent_upgrade as a, os; print(sorted(a.FROM_CONF), os.environ['AGENT_UPGRADE_TELL'])"],
@@ -268,7 +268,7 @@ try:
     assert [r[0] for r in _rows] == ["T1"], _rows
 finally:
     au.parked_sessions = _ps
-# a pane whose restart failed waits 1 h, then 2, 4, 8 h; a new version or a success clears it (carbon 2026-12-04)
+# a pane whose restart failed waits 1 h, then 2, 4, 8 h; a new version or a success clears it
 _st, _cur, _tt = au.CR_STATE, au.U.get("cur"), au.time.time
 try:
     au.CR_STATE, au.U["cur"] = tempfile.mkdtemp(), "/v/2.1.336"
