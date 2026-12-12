@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/regression.sh: rehearse agent-upgrade against real Claude Code sessions before a release. Four throwaway
 # agents (Haiku, tiny prompts), each in its own folder under $AU_REGRESS_DIR (default ~/.cache/au-regress), in a
-# throwaway herdr (herdr-sandbox: it can't reach the live servers). Passes run this checkout's agent_upgrade.py with
+# throwaway herdr server (one that can't reach the live servers). Passes run this checkout's agent_upgrade.py with
 # AGENT_UPGRADE_ONLY_CWD (so nothing outside the case's folder is touched) and AGENT_UPGRADE_FORCE (the sessions
 # count as outdated). Prints PASS/FAIL per check; exits 1 on any FAIL. About 5-10 minutes.
 #   1 leftover shell: a RESTART-READY with a background `sleep 900` still running: not killed, named back to the agent;

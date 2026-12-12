@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # docs/demo.sh: records docs/demo.gif, agent-upgrade's README demo. Two throwaway Claude Code agents (Haiku) in a
-# throwaway herdr (herdr-sandbox) on a hidden X display (Xvfb), filmed with ffmpeg: the idle one restarted in place,
+# throwaway herdr server on a hidden X display (Xvfb), filmed with ffmpeg: the idle one restarted in place,
 # the busy one asked to wind down, then restarted once it says RESTART-READY. Captions are added afterwards; the
 # GIF plays at 2x. ~3 min.
 # Needs: herdr, herdr-sandbox, Claude Code, Xvfb, alacritty, xdotool, ffmpeg.

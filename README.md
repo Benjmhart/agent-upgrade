@@ -73,14 +73,16 @@ Options, from the environment at setup time (setup saves them in `~/.config/agen
 reads, so herdr's startup entry gets them too; the environment wins):
 - `AGENT_UPGRADE_STATE`: the state folder.
 - `AGENT_UPGRADE_MAX_WAIT`: minutes to wait for a session's `RESTART-READY` before it is reported (default 60).
-- `AGENT_UPGRADE_TELL`: the folder of an agent to tell after a pass that restarted something, for an agent that keeps
-  other agents' loops.
+- `AGENT_UPGRADE_TELL` (optional; unset, no one is told): the folder of an agent to tell after a pass that restarted
+  something, for an agent that keeps other agents' loops.
 
 ## Lost agents (herdr)
 
 herdr forgets an agent the moment it exits, so a crash or a failed restart leaves a plain shell that looks like every
 other pane. With `setup herdr`, the plugin remembers which agent each terminal ran (session id and flags) and lists
-the terminals that no longer run it. Enter types the resume command into that pane.
+the terminals that no longer run it. Enter types the resume command into that pane. When
+[herdr-queues](https://github.com/Benjmhart/herdr-queues) is installed, sessions it parked on purpose (read from its
+`queues.json`) are not listed; without it nothing else is read.
 
 ```toml
 [[keys.command]]
@@ -96,7 +98,7 @@ description = "lost agents"
 ## Regression
 
 Every release passes `tests/regression.sh` first. It starts four throwaway Claude sessions (Haiku, one-line prompts)
-in a throwaway herdr (`herdr-sandbox`, which can't reach a live herdr server), each in its own folder under
+in a throwaway herdr server (one that can't reach your live herdr server), each in its own folder under
 `~/.cache/au-regress` (`AU_REGRESS_DIR`), and runs this checkout's pass on each with `AGENT_UPGRADE_ONLY_CWD` and
 `AGENT_UPGRADE_FORCE`:
 
@@ -108,7 +110,7 @@ in a throwaway herdr (`herdr-sandbox`, which can't reach a live herdr server), e
 4. a `RESTART-READY`, then a new turn running a command: skipped ("working again"), the command still running.
 
 It prints PASS/FAIL per check and exits 1 on any FAIL, in a minute or two. On the first run Claude asks to trust the
-folder; the script accepts. It needs herdr, `herdr-sandbox`, Claude Code's native install and a ctrl+enter submit
+folder; the script accepts. It needs herdr, a wrapper `herdr-sandbox` that runs its command against a throwaway herdr server, Claude Code's native install and a ctrl+enter submit
 binding.
 
 ## Limits
@@ -123,13 +125,5 @@ binding.
 
 Standard library only. MIT.
 
-## More tools
-
-- [herdr-queues](https://github.com/Benjmhart/herdr-queues): the sidebar and popup that sort every agent into what needs you now
-- [herdr-inandout](https://github.com/Benjmhart/herdr-inandout): back and forward through the herdr workspaces you visited, like a browser
-- [herdr-machine-icons](https://github.com/Benjmhart/herdr-machine-icons): one icon per pane for the machine it runs on
-- [agent-refresh](https://github.com/Benjmhart/agent-refresh): an agent low on context saves its handoff, gets a fresh context, and carries on
-- [agent-decide](https://github.com/Benjmhart/agent-decide): every question your agents are waiting on, on every machine, answered from one screen
-- [agent-next](https://github.com/Benjmhart/agent-next): what every agent means to do next, on one screen: start a job, message it or ask it
-- [point-here](https://github.com/Benjmhart/point-here): Claude in Chrome points at what you must click, instead of describing it
-- [browser-steering](https://github.com/Benjmhart/browser-steering): your agent drives a browser faster, more accurately and on far fewer tokens
+Related: [herdr-queues](https://github.com/Benjmhart/herdr-queues), [agent-refresh](https://github.com/Benjmhart/agent-refresh),
+[agent-decide](https://github.com/Benjmhart/agent-decide), [agent-next](https://github.com/Benjmhart/agent-next).
