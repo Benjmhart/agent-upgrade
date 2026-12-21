@@ -1,0 +1,20 @@
+# Fails a push or PR whose files name a private detail (machine names, home paths, an address). The words are the
+# PRIVATE_WORDS repository secret, one per line, matched as whole words, any case; the log names only the files and
+# how many lines, never the words. Without the secret (a fork's PR) it is skipped.
+name: privacy
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  words:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
+        run: |
+          [ -n "$PRIVATE_WORDS" ] || { echo "no PRIVATE_WORDS secret: skipped"; exit 0; }
+          printf '%s\n' "$PRIVATE_WORDS" | grep -v '^[[:space:]]*$' > "$RUNNER_TEMP/w"
+          if git grep -c -i -I -w -F -f "$RUNNER_TEMP/w" -- . ':!*.gif'; then
+            echo "::error::the files above name a private detail (lines per file); find them locally with the same word list"
+            exit 1
+          fi
