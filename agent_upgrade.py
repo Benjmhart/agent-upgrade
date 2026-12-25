@@ -8,6 +8,8 @@ Remote Control off (/restart refuses under it), runs /restart, turns Remote Cont
   agent_upgrade.py once [--dry-run]   one pass (safe to overlap: one pass at a time, by flock)
   agent_upgrade.py loop               a pass every 10 min, forever (herdr's startup entry)
   agent_upgrade.py setup herdr|systemd|launchd   run it on a schedule
+  agent_upgrade.py models             the model each running Claude session is on
+  agent_upgrade.py models NAME [--dry-run]   switch them all (/model NAME): idle ones now, busy ones on a later pass
   agent_upgrade.py lost               sessions whose agent exited and was not resumed (exit 1 when any)
   agent_upgrade.py open               the lost-agents popup (herdr)
   agent_upgrade.py forget PANE        drop one from the lost list
@@ -1274,6 +1276,153 @@ def loop():
         open(ALIVE, "w").close()
 
 
+def pass_lock():
+    """The lock file, held while it stays open (two passes would type into the same panes); False when a pass has it."""
+    if WIN:   # ponytail: no lock on Windows (no fcntl); the upgrade itself is Linux-only for now
+        return None
+    import fcntl
+    os.makedirs(CR_STATE, exist_ok=True)
+    lock = open(os.path.join(CR_STATE, "upgrade.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return False
+    return lock
+
+
+def load_keys():
+    try:
+        U["accept"], U["submit"] = keybindings(json.load(open(f"{CLAUDE}/keybindings.json")))
+    except (OSError, ValueError):
+        U["accept"], U["submit"] = "tab", "enter"
+
+
+def model_sessions():
+    """[(pane, session id, name)] of every Claude session shown in a pane. ponytail: one shown by `claude attach` is
+    left out (a viewer drops keys): the upgrade pass brings it back to its pane first."""
+    out = []
+    for pane in sorted({pane_of(p) for p in pids() if exe(p).startswith(VDIR + "/")} - {""}):
+        p = claude_pid(pane)
+        sid = sess(p, "sessionId") if p and not viewing(p) else ""
+        if sid:
+            out.append((pane, sid, ws_name(pane) or os.path.basename(cwd(p))))
+    return out
+
+
+def picks(sid, at=0):
+    """The models /model set in this session (its confirmations in the transcript), from byte `at` on."""
+    f = transcript(sid)
+    if not f:
+        return []
+    with open(f, "rb") as fh:
+        fh.seek(at)
+        # a user record only: a reply that quotes the line would count as its own model
+        return [m for m in (last_model([l.decode(errors="replace")]) for l in fh
+                            if b"<local-command-stdout>Set model to" in l and not re.search(rb'"type": ?"assistant"', l)) if m]
+
+
+def set_model(pane, sid, name):
+    """Type /model NAME into an idle session with an empty box: ("ok", the model it says it set), ("wait", why not
+    now) or ("fail", why). The confirmation in its transcript decides, not the screen."""
+    s = status(pane)
+    if s not in ("idle", "done"):
+        return "wait", s or "in an unknown state"
+    why = untypable(pane)
+    if why:
+        return "wait", why
+    f, text = transcript(sid), f"/model {name}"
+    if not f:
+        return "wait", "no transcript yet"
+    at = os.path.getsize(f)
+    if not send_text(pane, text):
+        return "fail", "could not type into it"
+    time.sleep(1)
+    if box(pane) != [text] or menu_sel(screen(pane)) not in ("", "/model"):   # typed over by the user, or another command
+        if box(pane) == [text]:
+            key(pane, "c-c")
+        return "fail", f"its box did not hold just {text}; nothing sent"
+    key(pane, U["submit"])
+    for _ in range(20):
+        time.sleep(0.5)
+        got = picks(sid, at)
+        if got:
+            return "ok", got[-1]
+    if box(pane) == [text]:
+        key(pane, "c-c")
+    return "fail", f"no confirmation after {text}"
+
+
+def models_due():
+    """The switches asked for and not made yet (model-<sid>: the name), each once its session is idle. One that ended,
+    or was given a model by hand since, is dropped; one that fails 3 times is reported and dropped."""
+    todo = sorted(glob.glob(os.path.join(CR_STATE, "model-*")))
+    if not todo:
+        return 0
+    live, bad = {sid: (pane, name) for pane, sid, name in model_sessions()}, 0
+    for f in todo:
+        sid = os.path.basename(f)[len("model-"):]
+        want, at, tries = (open(f).read().split() + ["0", "0"])[:3]
+        if sid not in live:
+            if not any(sess(os.path.basename(x)[:-5], "sessionId") == sid and alive(os.path.basename(x)[:-5])
+                       for x in glob.glob(f"{CLAUDE}/sessions/*.json")):
+                os.remove(f)   # ended; one that runs in Claude's background waits until it is back in its pane
+            continue
+        pane, name = live[sid]
+        by_hand = picks(sid, int(at))
+        if by_hand:
+            echo(f"model {name} ({pane}): set to {by_hand[-1]} by hand since; left")
+            if not U["dry"]:
+                os.remove(f)
+            continue
+        if U["dry"]:
+            echo(f"would set {name} ({pane}, {status(pane) or '?'}) to {want}")
+            continue
+        r, what = set_model(pane, sid, want)
+        if r == "ok":
+            echo(f"model {name} ({pane}): {what}")
+            os.remove(f)
+        elif r == "wait":
+            echo(f"model {name} ({pane}): waits ({what})")
+        elif int(tries) >= 2:
+            echo(f"FAIL {name} ({pane}): {what}; given up after 3 tries")
+            os.remove(f)
+            bad += 1
+        else:
+            echo(f"model {name} ({pane}): {what}; tried again next pass")
+            open(f, "w").write(f"{want} {at} {int(tries) + 1}")
+    return bad
+
+
+def models(name="", dry=False):
+    """List each session's model, or switch them all to name: one at a time (each switch saves the default model, and
+    two at once lose one). The sessions that are busy now switch on a later pass."""
+    U["dry"] = dry
+    if not os.path.isdir("/proc"):
+        raise RuntimeError("models reads /proc: Linux only")
+    rows = model_sessions()
+    if not name or dry:
+        for pane, sid, ws in rows:
+            f = transcript(sid)
+            now = last_model(open(f, encoding="utf-8", errors="replace")) if f else ""
+            print(f"{ws or '?'}  {pane}  {now or '?'}  {status(pane) or '?'}" + (f"  -> {name}" if name else ""))
+        return 0
+    if not re.fullmatch(r"[A-Za-z][\w.-]*(\[1m\])?", name):
+        raise RuntimeError(f"not a model name: {name!r}")
+    lock = pass_lock()
+    if lock is False:
+        raise RuntimeError("an upgrade pass is running; try again in a minute")
+    load_keys()
+    for _, sid, _ in rows:
+        f = transcript(sid)
+        open(os.path.join(CR_STATE, f"model-{sid}"), "w").write(f"{name} {os.path.getsize(f) if f else 0} 0")
+    bad = models_due()
+    left = len(glob.glob(os.path.join(CR_STATE, "model-*")))
+    if left:
+        echo(f"{left} left: each upgrade pass (`setup`, or `once`) switches those that are idle by then")
+    return 1 if bad else 0
+
+
 def upgrade(dry):
     """One pass. Returns the exit code: 0 when nothing failed."""
     try:
@@ -1283,16 +1432,10 @@ def upgrade(dry):
         return 0
     U["dry"] = dry
     # One pass at a time (flock): two would type into the same panes.
-    lock = None
-    if not dry and not WIN:   # ponytail: no lock on Windows (no fcntl); the upgrade itself is Linux-only for now
-        import fcntl
-        os.makedirs(CR_STATE, exist_ok=True)
-        lock = open(os.path.join(CR_STATE, "upgrade.lock"), "w")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            echo("another upgrade pass is running: skipped")
-            return 0
+    lock = None if dry else pass_lock()   # held until this returns
+    if lock is False:
+        echo("another upgrade pass is running: skipped")
+        return 0
     mine = ancestors()
     stale, outside, daemon = {}, 0, 0   # pane -> version
     W = None
@@ -1324,10 +1467,7 @@ def upgrade(dry):
         else:
             outside += 1
     os.makedirs(CR_STATE, exist_ok=True)
-    try:
-        U["accept"], U["submit"] = keybindings(json.load(open(f"{CLAUDE}/keybindings.json")))
-    except (OSError, ValueError):
-        U["accept"], U["submit"] = "tab", "enter"
+    load_keys()
     new = os.path.getmtime(U["cur"])
     for f in os.listdir(CR_STATE):
         kind, fp = f.split("-")[0], os.path.join(CR_STATE, f)
@@ -1379,6 +1519,7 @@ def upgrade(dry):
             "running that agent-upgrade did not relaunch, and say what you did.\n")
     if have:
         pending()
+        models_due()   # before a loop's relaunch makes its session busy again
         relaunch()
         if not dry:
             loops_due()
@@ -1544,6 +1685,8 @@ def main(cmd, args):
             sys.exit(f"agent-upgrade: plugin.pane.open: {resp['error']}")
     elif cmd == "loop":
         loop()
+    elif cmd == "models" and len(args) <= 2 and args[1:] in ([], ["--dry-run"]) and not (args and args[0].startswith("-")):
+        sys.exit(models(*args[:1], dry=len(args) == 2))
     elif cmd == "setup" and len(args) == 1:
         setup(args[0])
     elif cmd in ("once", "upgrade") and args in ([], ["--dry-run"]):   # any other argument refuses: never live by accident

@@ -1,6 +1,6 @@
 ---
 name: upgrade-agents
-description: Restart every running Claude Code session (in herdr or tmux) onto the installed Claude Code version now, gracefully - busy or looping sessions are asked to wind down first, Remote Control is turned off and back on, and loops are typed back. Use when the user says the agents need an upgrade or restart, "upgrade the agents", "restart the sessions", or after a Claude Code update. Args - "dry" to only report.
+description: Restart every running Claude Code session (in herdr or tmux) onto the installed Claude Code version now, gracefully - busy or looping sessions are asked to wind down first, Remote Control is turned off and back on, and loops are typed back. Use when the user says the agents need an upgrade or restart, "upgrade the agents", "restart the sessions", or after a Claude Code update. Also to list or switch the model of every session at once ("move all agents to opus"). Args - "dry" to only report.
 ---
 
 # upgrade-agents
@@ -21,6 +21,12 @@ a link the plugin's SessionStart hook keeps pointing at the installed version.
    for `RESTART-READY` in that session's transcript, then run step 2 again. Otherwise report it as pending: a scheduled
    pass (`agent_upgrade.py setup ...`) finishes the job.
 4. Check: `python3 <script> once --dry-run` reports 0 to restart, and `<state>/relaunch-*` is empty.
+
+## Another model instead of another version
+
+"Move all agents to opus": `python3 <script> models opus` (list: `models`). It types `/model opus` into the idle sessions
+and leaves the busy ones, this one included, to later passes. Report the model it printed for each: an old Claude Code
+can take an older one for the same alias.
 
 ## Report
 

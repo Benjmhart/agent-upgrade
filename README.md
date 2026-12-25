@@ -76,6 +76,24 @@ reads, so herdr's startup entry gets them too; the environment wins):
 - `AGENT_UPGRADE_TELL` (optional; unset, no one is told): the folder of an agent to tell after a pass that restarted
   something, for an agent that keeps other agents' loops.
 
+## Switch every session's model
+
+`/model` changes one session. To move them all:
+
+```sh
+python3 $S models                  # the model each session is on
+python3 $S models opus --dry-run   # what would be switched
+python3 $S models opus             # type /model opus into each
+```
+
+Idle sessions switch at once, one at a time. A busy one, or one with a draft or an open dialog, is left alone and
+switched by a later upgrade pass (so it needs the schedule above, or another `once`). Nothing is restarted. The model
+printed is the one Claude confirmed: an alias like `opus` means an older Opus in a session still running an old Claude
+Code. A session you give a model by hand in the meantime keeps yours. `/model` also saves the name as your default for
+new sessions. Linux only.
+
+A resumed session doesn't get its old `--model` back when it has since moved to another.
+
 ## Lost agents (herdr)
 
 herdr forgets an agent the moment it exits, so a crash or a failed restart leaves a plain shell that looks like every

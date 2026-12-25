@@ -335,6 +335,51 @@ try:
     assert au.fg_cmd("w9", "s-9") == "claude --resume s-9"
 finally:
     au.CLAUDE = _c
+# models NAME: idle ones now, busy ones on a later pass, a model picked by hand since wins; the transcript confirms
+_sv = {k: getattr(au, k) for k in ("CLAUDE", "CR_STATE", "model_sessions", "status", "send_text", "key", "screen", "h", "echo")}
+_sl = au.time.sleep
+try:
+    au.CLAUDE, au.CR_STATE = tempfile.mkdtemp(), tempfile.mkdtemp()
+    os.makedirs(os.path.join(au.CLAUDE, "projects", "p")); os.makedirs(os.path.join(au.CLAUDE, "sessions"))
+    tr = lambda sid: os.path.join(au.CLAUDE, "projects", "p", sid + ".jsonl")
+    def add(sid, ev):
+        with open(tr(sid), "a") as fh: fh.write(json.dumps(ev) + "\n")
+    for x in "abc": add(x, ran("claude-opus-5-5"))
+    st_, box_, sent, said = {"pa": "idle", "pb": "working", "pc": "idle"}, {"pc": "my draft"}, [], []
+    au.model_sessions = lambda: [("p" + x, x, "ws-" + x) for x in "abc"]
+    au.time.sleep = lambda s: None
+    au.echo = lambda *a: said.append(" ".join(map(str, a)))
+    au.h = lambda *a, **k: (False, "")
+    au.status = lambda pane: st_[pane]
+    au.screen = lambda pane, ansi=False: bx(f"❯ {box_.get(pane, '')}\r")
+    au.send_text = lambda pane, text: box_.__setitem__(pane, box_.get(pane, "") + text) or True
+    def key_(pane, k):
+        text = box_.pop(pane, "")
+        if k != "c-c" and CONFIRM:
+            sent.append((pane, text)); add(pane[1:], pick("Opus 5.6"))
+        return True
+    au.key, CONFIRM = key_, True
+    files = lambda: sorted(os.listdir(au.CR_STATE))
+    assert au.models("opus") == 0 and sent == [("pa", "/model opus")], (sent, said)
+    assert "model ws-a (pa): Opus 5.6" in said and [f for f in files() if f != "upgrade.lock"] == ["model-b", "model-c"], (said, files())
+    assert box_ == {"pc": "my draft"}   # a draft is never touched
+    st_["pb"] = "idle"; box_.clear(); add("c", pick("Fable 5.2"))   # b finished; c was given a model by hand
+    assert au.models_due() == 0 and sent[1:] == [("pb", "/model opus")] and files() == ["upgrade.lock"], (sent, said)
+    CONFIRM = False   # no confirmation: tried 3 times, then given up, and its own text is not left in the box
+    open(os.path.join(au.CR_STATE, "model-a"), "w").write(f"opus {os.path.getsize(tr('a'))} 0")
+    assert [au.models_due() for _ in range(3)] == [0, 0, 1] and files() == ["upgrade.lock"] and not box_, (said, box_)
+    open(os.path.join(au.CR_STATE, "model-gone"), "w").write("opus 0 0")
+    assert au.models_due() == 0 and files() == ["upgrade.lock"]   # its session ended
+    n = os.path.getsize(tr("b"))   # a reply or a tool result quoting the line is no pick
+    add("b", {"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-6", "content": [{"type": "text", "text": "<local-command-stdout>Set model to `Opus 5.6`"}]}})
+    add("b", out([{"type": "tool_result", "content": "<local-command-stdout>Set model to `Opus 5.6`"}]))
+    assert au.picks("b", n) == [] and au.last_model(open(tr("b"))) == "claude-opus-5-6"
+    for bad in ("opus; rm x", "a b", "-x", "/restart"):
+        try: au.models(bad); raise AssertionError(bad)
+        except RuntimeError: pass
+finally:
+    au.time.sleep = _sl
+    for k, v in _sv.items(): setattr(au, k, v)
 # a session herdr calls blocked (a permission dialog) is never typed into, whatever its hooks say
 _sv = {k: getattr(au, k) for k in ("screen", "h", "session_pid", "record")}
 try:
