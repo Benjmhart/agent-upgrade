@@ -111,7 +111,56 @@ def resume_cmd(rec):
     t = RESUME.get(rec.get("agent"))
     if not t or not rec.get("session"):
         return None
-    return " ".join([t.format(id=rec["session"]), *map(shlex.quote, rec.get("flags") or [])])
+    f = rec.get("flags") or []
+    f = current_model(f, rec["session"]) if rec["agent"] == "claude" else f
+    return " ".join([t.format(id=rec["session"]), *map(shlex.quote, f)])
+
+
+def last_model(lines):
+    """The model a claude session is on, from its transcript: its last reply's, or a later /model's ("Opus 5.6"; often
+    no turn has run on it yet). "" when neither is there."""
+    m = ""
+    for ln in lines:
+        if '"assistant"' not in ln and "Set model to" not in ln:
+            continue
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        msg = d.get("message") if isinstance(d, dict) else None
+        if not isinstance(msg, dict) or d.get("isSidechain"):
+            continue
+        c = msg.get("content")
+        if d.get("type") == "assistant" and msg.get("model") not in (None, "", "<synthetic>"):
+            m = msg["model"]
+        elif d.get("type") == "user" and isinstance(c, str):   # a tool result quoting the line is a list
+            r = re.match(r"<local-command-stdout>Set model to (.+?)(?: and saved| for this session|</local|$)",
+                         re.sub(r"\x1b\[[\d;]*m", "", c))
+            m = r[1].strip("` ") if r else m
+    return m
+
+
+def current_model(f, sid):
+    """Flags less a --model the session has since left (/model): its launch flag would bring the old one back. Without
+    it the resume takes the default model, which /model saves. An alias (opus) stays while its family runs."""
+    t = transcript(sid)
+    if not t or not any(a.split("=")[0] == "--model" for a in f):
+        return f
+    with open(t, encoding="utf-8", errors="replace") as fh:
+        now = last_model(fh)
+    norm = lambda n: re.sub(r"[^a-z0-9]+", "-", re.sub(r"[\[(].*|^claude-", "", n.lower())).strip("-")
+    out, f = [], list(f)
+    while f:
+        a = f.pop(0)
+        if a.split("=")[0] != "--model":
+            out.append(a)
+            continue
+        v = [a] if "=" in a else [a] + f[:1]
+        f = f if "=" in a else f[1:]
+        old, new = norm(v[-1].removeprefix("--model=")), norm(now)
+        if not new or (old + "-").startswith(new + "-") or (new + "-").startswith(old + "-"):
+            out += v
+    return out
 
 
 def remember():
@@ -529,7 +578,7 @@ def fg_cmd(wid, sid):
         d = json.load(open(os.path.join(CLAUDE, "daemon", "roster.json")))["workers"][wid].get("dispatch", {})
     except (OSError, ValueError, KeyError, TypeError):
         d = {}
-    f = opts(d.get("respawnFlags") or d.get("launch", {}).get("flagArgs") or [])
+    f = current_model(opts(d.get("respawnFlags") or d.get("launch", {}).get("flagArgs") or []), sid)
     name = (d.get("seed") or {}).get("name")
     return shlex.join(["claude", "--resume", sid] + (["--name", name] if name else []) + f)
 

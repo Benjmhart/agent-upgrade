@@ -309,6 +309,32 @@ finally:
     for k, v in _sv.items(): setattr(au, k, v)
 # resume flags: a bare word is the session's first prompt, never sent again on --resume
 assert au.opts(au.clean("claude", ["--resume", "abc", "--model", "opus", "do X", "--verbose"])) == ["--model", "opus", "--verbose"]
+# a --model the session has left with /model is not carried into a resume, even before its first turn on the new one
+_c = au.CLAUDE
+try:
+    au.CLAUDE = tempfile.mkdtemp(); os.makedirs(os.path.join(au.CLAUDE, "projects", "p")); os.makedirs(os.path.join(au.CLAUDE, "daemon"))
+    ran = lambda m, **k: {"type": "assistant", "message": {"role": "assistant", "model": m, "content": []}, **k}
+    out = lambda t: {"type": "user", "message": {"role": "user", "content": t}}
+    pick = lambda n, w="and saved as your default for new sessions": out(f"<local-command-stdout>Set model to `{n}` {w}</local-command-stdout>")
+    def cmd(flag, *ev):
+        with open(os.path.join(au.CLAUDE, "projects", "p", "s-9.jsonl"), "w") as fh:
+            fh.writelines(json.dumps(e) + "\n" for e in ev)
+        return au.resume_cmd({"agent": "claude", "session": "s-9", "flags": [*flag, "--permission-mode", "auto"]})
+    O5, bare = ["--model", "claude-opus-5-5"], "claude --resume s-9 --permission-mode auto"
+    kept = "claude --resume s-9 --model claude-opus-5-5 --permission-mode auto"
+    assert cmd(O5, ran("claude-opus-5-5"), pick("Opus 5.6")) == bare
+    assert cmd(O5, pick("Opus 5.6"), ran("claude-opus-5-6"), ran("<synthetic>")) == bare
+    assert cmd(["--model=claude-opus-5-5"], pick("Opus 5.6", "for this session only")) == bare
+    assert cmd(O5, ran("claude-opus-5-5")) == cmd(O5) == cmd(O5, pick("Opus 5.6"), pick("Opus 5.5")) == kept
+    assert cmd(O5, ran("claude-opus-5-5"), ran("claude-haiku-5-5", isSidechain=True)) == kept   # a subagent's model
+    assert cmd(O5, out([{"type": "tool_result", "content": "<local-command-stdout>Set model to `Opus 5.6`"}])) == kept
+    assert "--model opus" in cmd(["--model", "opus"], ran("claude-opus-5-6")) and cmd(["--model", "opus"], pick("Fable 5.2")) == bare
+    assert "5-5[1m]" in cmd(["--model", "claude-opus-5-5[1m]"], ran("claude-opus-5-5"))
+    cmd(O5, pick("Opus 5.6"))   # a daemon session's respawn flags too
+    json.dump({"workers": {"w9": {"dispatch": {"respawnFlags": O5}}}}, open(os.path.join(au.CLAUDE, "daemon", "roster.json"), "w"))
+    assert au.fg_cmd("w9", "s-9") == "claude --resume s-9"
+finally:
+    au.CLAUDE = _c
 # a session herdr calls blocked (a permission dialog) is never typed into, whatever its hooks say
 _sv = {k: getattr(au, k) for k in ("screen", "h", "session_pid", "record")}
 try:
