@@ -119,6 +119,7 @@ au.screen = lambda pane, ansi=False: bx("❯ accept the flagged choices\r")
 assert au.untypable("w1:p1") == "draft in box: 'accept the flagged choices'"
 assert au.say("w1:p1", "hello") == (False, "draft in box: 'accept the flagged choices'")
 au.screen = lambda pane, ansi=False: bx("❯ \r")
+au.h = lambda *a, **k: (False, "")   # no herdr here: not blocked
 assert au.untypable("w1:p1") == ""
 print("ok")
 
@@ -291,4 +292,67 @@ try:
     au.U["cur"] = "/nonexistent"; assert not au.signed_out()
 finally:
     au.CR_STATE, au.U["cur"], au.time.time = _st, _cur, _tt
+print("ok")
+
+# claude_pid: the pane's outermost claude, not a `claude -p` its Bash tool runs (shell parent and pane id too)
+_sv = {k: getattr(au, k) for k in ("pids", "pane_of", "exe", "comm", "ppid")}
+try:
+    tree = {"8000": ("zsh", "1"), "9000": ("claude", "8000"), "10000": ("zsh", "9000"), "10234": ("claude", "10000")}
+    au.pids = lambda: sorted(tree)   # lexicographic: the nested one comes first
+    au.pane_of = lambda p: "w1:p1"
+    au.exe = lambda p: au.VDIR + "/2.1.340" if tree.get(p, ("",))[0] == "claude" else "/bin/zsh"
+    au.comm = lambda p: tree.get(p, ("",))[0]
+    au.ppid = lambda p: tree.get(p, ("", ""))[1]
+    assert au.claude_pid("w1:p1") == "9000", au.claude_pid("w1:p1")
+finally:
+    for k, v in _sv.items(): setattr(au, k, v)
+# resume flags: a bare word is the session's first prompt, never sent again on --resume
+assert au.opts(au.clean("claude", ["--resume", "abc", "--model", "opus", "do X", "--verbose"])) == ["--model", "opus", "--verbose"]
+# a session herdr calls blocked (a permission dialog) is never typed into, whatever its hooks say
+_sv = {k: getattr(au, k) for k in ("screen", "h", "session_pid", "record")}
+try:
+    au.screen = lambda pane, ansi=False: bx("❯ \r")
+    au.session_pid = lambda pane: "42"
+    au.record = lambda pid: {"state": "working"}
+    au.h = lambda *a, **k: (True, json.dumps({"result": {"agents": [{"pane_id": "w1:p1", "agent_status": "blocked"}]}}))
+    assert au.status("w1:p1") == "blocked" and au.untypable("w1:p1").startswith("it waits on a dialog")
+    assert au.say("w1:p1", "[agent-upgrade] wind down")[0] is False
+    au.h = lambda *a, **k: (True, json.dumps({"result": {"agents": [{"pane_id": "w1:p1", "agent_status": "idle"}]}}))
+    assert au.status("w1:p1") == "working" and au.untypable("w1:p1") == ""
+finally:
+    for k, v in _sv.items(): setattr(au, k, v)
+# restart(): a /loop comes back only as its RESTART-READY names it; no /restart once a prompt arrives after Remote Control
+_names = ("screen", "session_pid", "sess", "loop_state", "heavy", "status", "box", "record", "bridge", "rc_off",
+          "untypable", "send_text", "own_shells", "argv")
+_sv, _st = {k: getattr(au, k) for k in _names}, au.CR_STATE
+try:
+    au.CR_STATE = tempfile.mkdtemp()
+    S = {"ls": "ready", "st": "idle", "rc": False, "typed": []}
+    au.screen = lambda pane, ansi=False: ""
+    au.session_pid = lambda pane: "42"
+    au.sess = lambda pid, k: "S1"
+    au.loop_state = lambda sid: S["ls"]
+    au.heavy = lambda pid, sid: ""
+    au.status = lambda pane: S["st"]
+    au.box = au.own_shells = lambda p: []
+    au.record = lambda pid: {"loop": "/loop 5m old"}   # the hook's last /loop, ended since by ScheduleWakeup stop
+    au.bridge = lambda pid: S["rc"]
+    au.argv = lambda pid: ["claude"]
+    def _off(pane, pid):
+        S["rc"], S["st"] = False, "working"
+        return True
+    au.rc_off = _off
+    au.untypable = lambda pane: "stop here"
+    au.send_text = lambda pane, t: S["typed"].append(t)
+    rl = os.path.join(au.CR_STATE, "relaunch-S1")
+    au.touch("ask-42")
+    assert au.restart("w1:p1") == 2 and not os.path.exists(rl)        # bare READY: no loop typed back
+    os.remove(os.path.join(au.CR_STATE, "ask-42")); S["ls"] = "ready /loop 5m x"
+    au.restart("w1:p1"); assert open(rl).read() == "/loop 5m x\n"     # its ask dropped (newer claude): the loop still comes back
+    S["rc"], au.U["rcwas"] = True, False
+    au.untypable = lambda pane: ""
+    assert au.restart("w1:p1") == 2 and S["typed"] == [] and au.U["rcwas"]   # rc_restart turns it back on
+finally:
+    for k, v in _sv.items(): setattr(au, k, v)
+    au.CR_STATE = _st
 print("ok")

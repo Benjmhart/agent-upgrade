@@ -91,7 +91,7 @@ def flags(agent, pane):
         except OSError:
             continue
         if argv and os.path.basename(argv[0]) == agent:
-            return clean(agent, argv[1:])
+            return opts(clean(agent, argv[1:])) if agent == "claude" else clean(agent, argv[1:])
     return []
 
 
@@ -370,7 +370,9 @@ def untypable(pane):
     if agent_view(a):
         return "it shows Claude's agent view; open the session there to upgrade it"
     b = box_text(a)
-    return f"draft in box: {' '.join(b)[:40]!r}" if b else ""
+    if b:
+        return f"draft in box: {' '.join(b)[:40]!r}"
+    return "it waits on a dialog (herdr: blocked); text and Enter there could answer it" if status(pane) == "blocked" else ""
 
 
 def menu_sel(text):
@@ -459,8 +461,17 @@ def ppid(pid):
 
 def claude_pid(pane):
     """The pane's own session: a claude whose parent is a shell. Claude's daemon and its background workers carry the
-    pane id of whichever pane started the daemon, so the pane id alone is not enough."""
-    return next((p for p in pids() if pane_of(p) == pane and exe(p).startswith(VDIR + "/") and comm(ppid(p)) in SHELLS), "")
+    pane id of whichever pane started the daemon, so the pane id alone is not enough. Nor is a shell parent: a `claude -p`
+    run from the session's Bash tool has one too (and the pane id), so the outermost such claude."""
+    c = [p for p in pids() if pane_of(p) == pane and exe(p).startswith(VDIR + "/") and comm(ppid(p)) in SHELLS]
+
+    def nested(p):
+        while p not in ("", "0", "1"):
+            p = ppid(p)
+            if p in c:
+                return True
+        return False
+    return next((p for p in c if not nested(p)), "")
 
 
 def viewing(pid):
@@ -518,16 +529,22 @@ def fg_cmd(wid, sid):
         d = json.load(open(os.path.join(CLAUDE, "daemon", "roster.json")))["workers"][wid].get("dispatch", {})
     except (OSError, ValueError, KeyError, TypeError):
         d = {}
-    f, raw = [], list(d.get("respawnFlags") or d.get("launch", {}).get("flagArgs") or [])
-    while raw:   # options only: a bare word is the session's first prompt (`claude --bg "..."`), sent again on --resume
+    f = opts(d.get("respawnFlags") or d.get("launch", {}).get("flagArgs") or [])
+    name = (d.get("seed") or {}).get("name")
+    return shlex.join(["claude", "--resume", sid] + (["--name", name] if name else []) + f)
+
+
+def opts(raw):
+    """Claude's options only: a bare word is the session's first prompt (`claude "do X"`), sent again on --resume."""
+    f, raw = [], list(raw)
+    while raw:
         a = raw.pop(0)
         if a == "--reply-on-resume" or not a.startswith("-"):
             continue
         f.append(a)
         if a in OPT_VALUE and raw and not raw[0].startswith("-"):
             f.append(raw.pop(0))
-    name = (d.get("seed") or {}).get("name")
-    return shlex.join(["claude", "--resume", sid] + (["--name", name] if name else []) + f)
+    return f
 
 
 # ponytail: Claude options that take a value, for fg_cmd; one not listed loses its value (a flag, not a prompt, then)
@@ -624,18 +641,19 @@ def record(pid):
 
 
 def status(pane):
-    """idle / working from the session's own hooks; herdr's status (it reads the screen) for a session without them."""
+    """idle / working from the session's own hooks; herdr's status (it reads the screen) for a session without them,
+    and herdr's "blocked" over them (a permission dialog comes mid-turn: the hooks still say working)."""
     p = session_pid(pane)   # a daemon session's hooks run in its worker
     r = record(p) if p else {}
-    if r.get("state") in ("idle", "working"):
-        return r["state"]
+    s = r["state"] if r.get("state") in ("idle", "working") else ""
     if tmux(pane):
-        return ""
+        return s
     ok, out = h("agent", "list")
     try:
-        return "\n".join(a.get("agent_status") or "" for a in json.loads(out)["result"]["agents"] if a.get("pane_id") == pane)
+        hs = "\n".join(a.get("agent_status") or "" for a in json.loads(out)["result"]["agents"] if a.get("pane_id") == pane)
     except (ValueError, KeyError, TypeError):
-        return ""
+        hs = ""
+    return hs if hs == "blocked" or not s else s
 
 
 def transcript(sid):
@@ -1017,8 +1035,10 @@ def restart(pane):
     if b:
         echo(f"skip {pane}: the prompt holds a draft: {' '.join(b)[:40]!r}")
         return 2
-    line = ls.removeprefix("ready ") if ls != "ready" else (record(pid).get("loop") or "" if pid else "")
-    if ready and line:   # its loop comes back after the restart: its RESTART-READY line, else the /loop it was started with
+    # its loop comes back after the restart: the /loop its RESTART-READY line names (a bare READY: it had none). Also
+    # when its ask was dropped since (a newer claude installed): that READY's loop is still stopped
+    line = ls.partition(" ")[2] if ls.startswith("ready") else ""
+    if line:
         open(st(f"relaunch-{sid}"), "w").write(line + "\n")
     if pane in BG:
         return foreground(pane, BG[pane], sid)
@@ -1029,8 +1049,11 @@ def restart(pane):
             U["rcwas"] = True
     if pid and bridge(pid):
         return cannot("Remote Control would not disconnect, and /restart refuses while it is connected")
-    cmd = resume_cmd({"agent": "claude", "session": sid, "flags": clean("claude", argv(pid)[1:])}) if pid and sid else None
+    cmd = resume_cmd({"agent": "claude", "session": sid, "flags": opts(clean("claude", argv(pid)[1:]))}) if pid and sid else None
     for attempt in (1, 2):
+        if status(pane) == "working":   # a prompt sent while Remote Control went off: /restart would cut its turn
+            echo(f"skip {pane}: it is working again; restarted when idle")
+            return 2
         b = untypable(pane)
         if b:
             echo(f"skip {pane}: {b}")
