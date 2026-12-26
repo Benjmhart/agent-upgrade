@@ -462,3 +462,21 @@ finally:
     for k, v in _sv.items():
         setattr(au, k, v)
 print("ok")
+
+# sweep(): a restarted session (same pid, now on the current Claude) loses its wind-down markers; one still due keeps them
+_sv = {k: getattr(au, k) for k in ("CR_STATE", "alive", "exe", "session_pid")}
+_cur = au.U["cur"]
+try:
+    au.CR_STATE, au.U["cur"] = tempfile.mkdtemp(), au.__file__
+    au.alive = lambda p: p != "9"
+    au.exe = lambda p: "/v/old" if p == "2" else au.U["cur"]
+    au.session_pid = lambda pane: {"old": "2", "viewer": "3"}[pane]
+    for f in ("ask-1", "again-1", "stuck-1", "rc-1", "ask-2", "stuck-2", "ask-3", "ask-9", "model-1"):
+        au.touch(f)
+    au.sweep({"old": "2.1.1", "viewer": "2.1.2"})
+    assert sorted(os.listdir(au.CR_STATE)) == ["ask-2", "ask-3", "model-1", "rc-1", "stuck-2"], os.listdir(au.CR_STATE)
+finally:
+    au.U["cur"] = _cur
+    for k, v in _sv.items():
+        setattr(au, k, v)
+print("ok")

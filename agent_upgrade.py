@@ -1426,6 +1426,19 @@ def models(name="", dry=False):
     return 1 if bad else 0
 
 
+def sweep(stale):
+    """Drop the markers of ended sessions, those from before this Claude release, and the wind-down ones of a session
+    that got its restart (/restart keeps the pid; agent-refresh leaves a session alone while its ask is there). A pane
+    still to be restarted keeps them, on the current Claude too (behind a viewer, or a forced run), or each pass asks again."""
+    new, due = os.path.getmtime(U["cur"]), {str(session_pid(pane)) for pane in stale}
+    for f in os.listdir(CR_STATE):
+        kind, pid, fp = f.split("-")[0], f.rsplit("-", 1)[-1], os.path.join(CR_STATE, f)
+        if kind in ("rc", "bg", "nr", "ask", "again", "stuck") and (
+                not alive(pid) or kind != "rc" and os.path.getmtime(fp) < new
+                or kind in ("ask", "again", "stuck") and exe(pid) == U["cur"] and pid not in due):
+            os.remove(fp)
+
+
 def upgrade(dry):
     """One pass. Returns the exit code: 0 when nothing failed."""
     try:
@@ -1471,12 +1484,7 @@ def upgrade(dry):
             outside += 1
     os.makedirs(CR_STATE, exist_ok=True)
     load_keys()
-    new = os.path.getmtime(U["cur"])
-    for f in os.listdir(CR_STATE):
-        kind, fp = f.split("-")[0], os.path.join(CR_STATE, f)
-        if kind in ("rc", "bg", "nr", "ask", "again", "stuck") and (not alive(f.rsplit("-", 1)[-1])
-                                                            or kind != "rc" and os.path.getmtime(fp) < new):
-            os.remove(fp)
+    sweep(stale)
     have = bool(shutil.which(HERDR) or shutil.which("tmux"))
     done = busy = failed = 0
     outcome = {}   # pane -> "upgraded" | "waiting"
