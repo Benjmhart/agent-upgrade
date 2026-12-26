@@ -156,6 +156,13 @@ try:
     out = subprocess.run([sys.executable, "-c", "import agent_upgrade as a, os; print(a.CR_STATE, os.environ['PATH'] != '/evil')"],
                          env=_env, capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(au.__file__))).stdout
     assert out.split() == ["/x/st", "True"], out
+    # the hook writes where the passes read: the saved folder too, not only the environment's
+    open(os.path.join(au.CR_STATE, "agent-upgrade", "env"), "w").write(f"AGENT_UPGRADE_STATE={au.CR_STATE}/saved\n")
+    subprocess.run([sys.executable, "-c", "import sys, os; sys.path.insert(0, 'hooks'); import record; "
+                    "record.claude_pid = lambda: os.getpid(); record.main('start')"], input='{"session_id": "s9"}', check=True,
+                   env=dict(_env, XDG_STATE_HOME=au.CR_STATE + "/default"), text=True, cwd=os.path.dirname(os.path.abspath(au.__file__)))
+    assert len(os.listdir(os.path.join(au.CR_STATE, "saved", "sessions"))) == 1
+    assert os.path.exists(os.path.join(au.CR_STATE, "saved", "current", "agent_upgrade.py"))
     assert "<integer>600</integer>" in plist and "<string>once</string>" in plist
     try:
         au.setup("cron", write=False); assert False

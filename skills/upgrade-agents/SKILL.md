@@ -8,8 +8,9 @@ description: Restart every running Claude Code session (in herdr or tmux) onto t
 The work is done by `agent_upgrade.py` from this plugin. Never type into other agents' panes yourself: the script checks
 for drafts, the user's keybindings and the slash-menu highlight before it types anything.
 
-The script is at `~/.local/state/agent-upgrade/current/agent_upgrade.py` (or under `$AGENT_UPGRADE_STATE/current/`),
-a link the plugin's SessionStart hook keeps pointing at the installed version.
+The script is at `<state>/current/agent_upgrade.py`. `<state>` is `AGENT_UPGRADE_STATE` from the environment, else from
+`~/.config/agent-upgrade/env`, else `~/.local/state/agent-upgrade`. `current` is a
+link the plugin's SessionStart hook keeps pointing at the installed version.
 
 ## Steps
 

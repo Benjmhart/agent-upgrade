@@ -7,8 +7,7 @@ versioned). Never fails the session: any error is swallowed.
 """
 import json, os, sys, time
 
-STATE = os.environ.get("AGENT_UPGRADE_STATE") or os.path.join(
-    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "agent-upgrade")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def claude_pid():
@@ -44,6 +43,7 @@ def update(rec, event, data):
 
 
 def main(event):
+    from agent_upgrade import CR_STATE as STATE   # the folder the passes read, setup's saved setting included
     data = json.load(sys.stdin)
     pid = claude_pid()
     if not pid:
