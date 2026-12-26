@@ -33,7 +33,7 @@ def update(rec, event, data):
         rec["state"] = "idle"
     elif event == "prompt":
         p = (data.get("prompt") or "").strip()
-        if not p.startswith("/remote-control"):   # a local command, no turn (and no Stop): agent-upgrade types it itself
+        if p.split()[:1] not in (["/remote-control"], ["/model"]):   # local commands, no turn (and no Stop): agent-upgrade types them
             rec["state"] = "working"
         if p.startswith("/loop"):
             rec["loop"] = None if p.split()[1:2] == ["stop"] else p

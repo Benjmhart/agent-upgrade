@@ -137,7 +137,9 @@ r = record.update(r, "prompt", {"prompt": "hello"})
 assert r["loop"] == "/loop 5m /check"                      # a later prompt keeps the loop
 assert record.update(r, "stop", {})["state"] == "idle"
 assert record.update(r, "prompt", {"prompt": "/loop stop"})["loop"] is None
-assert record.update({"state": "idle"}, "prompt", {"prompt": "/remote-control"})["state"] == "idle"   # agent-upgrade types it: no turn
+for _p, _s in (("/remote-control", "idle"), ("/model opus", "idle"), ("/model-review x", "working"), ("", "working")):   # the first two agent-upgrade types: no turn
+    assert record.update({"state": "idle"}, "prompt", {"prompt": _p})["state"] == _s, _p
+assert record.update({"state": "working"}, "prompt", {"prompt": "/model opus"})["state"] == "working"   # typed mid-turn
 _st = au.CR_STATE
 try:
     au.CR_STATE = tempfile.mkdtemp()
