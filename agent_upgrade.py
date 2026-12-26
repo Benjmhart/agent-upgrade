@@ -808,14 +808,17 @@ def say(pane, text):
                 return False, f"menu highlighted {sel}, not {text.split(' ')[0]}"
             key(pane, U["accept"])
             time.sleep(1)
+    typed = box(pane)
     if not key(pane, U["submit"]):
         return False, ""
     s = ""
-    for _ in range(10):
+    for i in range(10):
         time.sleep(1)
-        s = status(pane)
-        if s in ("working", "blocked") and not box(pane):   # "working" only for a moment: /loop left unsent
+        s, b = status(pane), box(pane)
+        if s in ("working", "blocked") and not b:   # "working" only for a moment: /loop left unsent
             return True, ""
+        if i % 3 == 2 and s != "blocked" and b and b == typed:   # the key was lost (a loaded machine, 2026-12-25): left
+            key(pane, U["submit"])                               # there, our own text blocks every later pass as a draft
     return False, f"typed but the agent did not start (still {s or '?'})"
 
 

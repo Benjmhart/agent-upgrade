@@ -435,3 +435,28 @@ finally:
     for k, v in _sv.items(): setattr(au, k, v)
     au.CR_STATE = _st
 print("ok")
+
+# say(): a lost submit key is pressed again while the box still holds the text; a changed box (the user types) is left
+_sv = {k: getattr(au, k) for k in ("untypable", "send_text", "box", "key", "status")}
+_slp = au.time.sleep
+try:
+    au.time.sleep = lambda n: None
+    def _say(lost, user=""):
+        B = {"box": [], "keys": 0}
+        au.untypable = lambda p: ""
+        au.send_text = lambda p, t: B.update(box=[t]) or True
+        au.box = lambda p: B["box"]
+        au.status = lambda p: "idle" if B["box"] else "working"
+        def _key(p, k):
+            B["keys"] += 1
+            B["box"] = [] if B["keys"] > lost else B["box"] + [user] if user else B["box"]
+            return True
+        au.key = _key
+        return au.say("w1:p1", "carry on")[0], B["keys"]
+    assert _say(0) == (True, 1) and _say(2) == (True, 3) and _say(99) == (False, 4)
+    assert _say(99, "my draft") == (False, 1)
+finally:
+    au.time.sleep = _slp
+    for k, v in _sv.items():
+        setattr(au, k, v)
+print("ok")
