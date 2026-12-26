@@ -2,7 +2,7 @@
 
 SessionStart, UserPromptSubmit and Stop each write <state>/sessions/<claude pid>.json: the session id, cwd, pane
 (herdr's HERDR_PANE_ID or tmux's TMUX_PANE), state (idle after Stop, working after a prompt) and the last /loop prompt.
-SessionStart also points <state>/current at this plugin, a stable path for schedulers (the plugin cache path is
+SessionStart also points <state>/current at the newest plugin seen, a stable path for schedulers (the plugin cache path is
 versioned). Never fails the session: any error is swallowed.
 """
 import json, os, sys, time
@@ -42,6 +42,23 @@ def update(rec, event, data):
     return rec
 
 
+def version(root):
+    """The plugin version in a folder, as numbers; () when there is none."""
+    try:
+        return tuple(map(int, json.load(open(os.path.join(root, ".claude-plugin", "plugin.json")))["version"].split(".")))
+    except (OSError, ValueError, KeyError):
+        return ()
+
+
+def point(link, root):
+    """Move the link to this plugin when it is newer than the link's, or that one is gone: a session that loaded an
+    older plugin runs this too, at each /clear, and moved the link back."""
+    if not version(link) or version(root) > version(link):
+        tmp = f"{link}.{os.getpid()}.tmp"
+        os.symlink(root, tmp)
+        os.replace(tmp, link)
+
+
 def main(event):
     from agent_upgrade import CR_STATE as STATE   # the folder the passes read, setup's saved setting included
     data = json.load(sys.stdin)
@@ -67,9 +84,7 @@ def main(event):
                     pass
         root = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         link = os.path.join(STATE, "current")
-        if os.path.realpath(link) != os.path.realpath(root):
-            os.symlink(root, link + ".tmp")
-            os.replace(link + ".tmp", link)
+        point(link, root)
 
 
 if __name__ == "__main__":

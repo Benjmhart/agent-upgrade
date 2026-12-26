@@ -480,3 +480,16 @@ finally:
     for k, v in _sv.items():
         setattr(au, k, v)
 print("ok")
+
+# the `current` link: moved only to a newer version (a session with an old plugin loaded starts too, on /clear), or when broken
+_d = tempfile.mkdtemp()
+def _root(v):
+    os.makedirs(os.path.join(_d, v, ".claude-plugin"), exist_ok=True)
+    json.dump({"version": v}, open(os.path.join(_d, v, ".claude-plugin", "plugin.json"), "w"))
+    return os.path.join(_d, v)
+_l = os.path.join(_d, "current")
+for _v, _want in (("0.8.9", "0.8.9"), ("0.8.10", "0.8.10"), ("0.8.9", "0.8.10"), ("0.8.10", "0.8.10")):
+    record.point(_l, _root(_v)); assert os.path.basename(os.path.realpath(_l)) == _want, (_v, _want)
+os.remove(os.path.join(_d, "0.8.10", ".claude-plugin", "plugin.json"))   # its plugin was removed: any version is better
+record.point(_l, _root("0.8.9")); assert os.path.basename(os.path.realpath(_l)) == "0.8.9"
+print("ok")
