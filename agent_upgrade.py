@@ -866,6 +866,9 @@ def pending():
             if not U["dry"]:
                 os.remove(f)
             continue
+        if not pane_exists(pane):   # herdr doesn't answer: typing would fail and lose the line; next pass
+            echo(f"note {pane}: herdr doesn't answer; the next pass resumes it: {cmd}")
+            continue
         p = claude_pid(pane)
         if p:   # still exiting: next pass. Restarted by someone (another session): nothing to do.
             if not (sess(p, "sessionId") == sid and exe(p) != U["cur"]):
