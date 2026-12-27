@@ -493,3 +493,34 @@ for _v, _want in (("0.8.9", "0.8.9"), ("0.8.10", "0.8.10"), ("0.8.9", "0.8.10"),
 os.remove(os.path.join(_d, "0.8.10", ".claude-plugin", "plugin.json"))   # its plugin was removed: any version is better
 record.point(_l, _root("0.8.9")); assert os.path.basename(os.path.realpath(_l)) == "0.8.9"
 print("ok")
+
+# review 2026-12-27: a screen that can't be read is not an empty box: nothing is typed there
+_sv = {k: getattr(au, k) for k in ("h", "status", "CR_STATE", "claude_pid", "shell_fg", "type_resume", "screen")}
+
+try:
+    au.status, au.h = lambda p: "idle", lambda *a, **k: (False, "")
+    au.screen = lambda pane, ansi=False: au.h("agent", "read", pane)[1]   # as screen() does; stubbed above
+    assert "can't be read" in au.untypable("w1:p1")
+    # a late resume outlives a herdr that doesn't answer; only a pane herdr no longer lists drops it, and never a dry run
+    au.CR_STATE = tempfile.mkdtemp(); _f = os.path.join(au.CR_STATE, "resume-s1")
+    open(_f, "w").write("w1:p1\tclaude --resume s1\n")
+    _dry, au.U["dry"] = au.U.get("dry"), False
+    au.claude_pid, au.shell_fg, _typed = lambda p: "", lambda p: True, []
+    au.type_resume = lambda *a: _typed.append(a)
+    au.pending(); assert os.path.exists(_f) and not _typed
+    au.h = lambda *a, **k: (True, '{"result": {"panes": [{"pane_id": "w2:p1"}]}}') if a[:2] == ("pane", "list") else (False, "")
+    au.U["dry"] = True; au.pending(); assert os.path.exists(_f)
+    au.U["dry"] = False; au.pending(); assert not os.path.exists(_f) and not _typed
+    au.U["dry"] = _dry
+    # a herdr-queues that hangs or fails doesn't end the pass
+    _which, _run = au.shutil.which, au.subprocess.run
+    def _hang(*a, **k): raise au.subprocess.TimeoutExpired("herdr-queues", 15)
+    au.shutil.which, au.subprocess.run = lambda n: n, _hang
+    try:
+        au.flag("w1:p1")
+    finally:
+        au.shutil.which, au.subprocess.run = _which, _run
+finally:
+    for k, v in _sv.items():
+        setattr(au, k, v)
+print("ok")

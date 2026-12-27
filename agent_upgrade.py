@@ -370,6 +370,17 @@ def pane_exists(pane):
     return t(pane, "display-message", "-p", "#{pane_id}")[0] if tmux(pane) else h("pane", "get", pane)[0]
 
 
+def pane_gone(pane):
+    """The pane no longer exists, by an answer that lists the others: a herdr that doesn't answer is no proof."""
+    if tmux(pane) or pane_exists(pane):
+        return not pane_exists(pane)
+    ok, out = h("pane", "list")
+    try:
+        return ok and pane not in {p["pane_id"] for p in json.loads(out)["result"]["panes"]}
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 def keybindings(kb):
     """(accept, submit) from keybindings.json's content. Submit: the first of ctrl/shift/alt+enter, enter whose first
     Chat binding is chat:submit (enter may be chat:newline), else enter. Accept: the first Autocomplete key bound to
@@ -418,6 +429,8 @@ def untypable(pane):
     """Why nothing may be typed into this pane now, or "". Checked by every path that types, right before it types:
     a draft was once lost under the wind-down ask."""
     a = screen(pane, ansi=True)
+    if not a.strip():   # herdr or tmux didn't answer: unknown, not an empty box
+        return "its screen can't be read now"
     if agent_view(a):
         return "it shows Claude's agent view; open the session there to upgrade it"
     b = box_text(a)
@@ -848,9 +861,10 @@ def pending():
             pane, _, cmd = open(f).readline().rstrip("\n").partition("\t")
         except OSError:
             continue
-        if not pane_exists(pane):
+        if pane_gone(pane):
             echo(f"note: pane {pane} is gone; not resumed: {cmd}")
-            os.remove(f)
+            if not U["dry"]:
+                os.remove(f)
             continue
         p = claude_pid(pane)
         if p:   # still exiting: next pass. Restarted by someone (another session): nothing to do.
@@ -1156,7 +1170,10 @@ except ValueError:
 def flag(pane):
     """Put herdr-queues' revisit flag on the agent, when that plugin is there: the user sees it waiting."""
     if not tmux(pane) and shutil.which("herdr-queues"):
-        subprocess.run(["herdr-queues", "revisit", pane, "on"], capture_output=True, timeout=15)
+        try:
+            subprocess.run(["herdr-queues", "revisit", pane, "on"], capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):   # slow on a loaded machine: a missing flag must not end the pass
+            pass
 TELL = os.path.expanduser(os.environ.get("AGENT_UPGRADE_TELL", ""))   # an agent that brings back loops after a pass
 
 
