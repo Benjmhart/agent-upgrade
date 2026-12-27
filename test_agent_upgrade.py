@@ -19,6 +19,49 @@ out = au.lost(mem, panes, agents)
 assert [(t, p) for t, _, p in out] == [("t2", "w2:p9")], out   # found by terminal, at its pane id now
 assert "t3" not in mem and "t1" in mem
 au.save(mem); assert au.load() == mem
+_m = dict(mem); assert au.lost(_m, [], []) == [] and _m == mem   # herdr still starting, no pane yet: nothing forgotten
+# the popup: what `remember` saved while it stood open stays; an agent that came back is not typed into; herdr's errors
+# (several lines) don't end it; the selected row is in view
+import curses, types
+class Scr:
+    def __init__(s, keys): s.keys, s.drawn = list(keys), []
+    def getmaxyx(s): return 6, 80
+    def addnstr(s, y, x, text, n, attr=0):
+        if "\n" in text or y > 5: raise curses.error
+        s.drawn.append((text[:n], attr))
+    def getch(s):
+        k = s.keys.pop(0)
+        return ord(k) if isinstance(k, str) else k() or ord("r")
+    def erase(s): s.drawn.clear()
+    refresh = lambda s: None
+_o = {k: getattr(au, k) for k in ("herdr", "run")}; _cu = curses.curs_set, curses.use_default_colors
+curses.curs_set, curses.use_default_colors = lambda n: None, lambda: None
+live, typed = [], []
+def _herdr(*a, **k):
+    if live == "down": raise RuntimeError("herdr:\nno server")
+    return {"panes": [{"pane_id": f"p{i}", "terminal_id": f"T{i}"} for i in range(8)], "agents": [{"terminal_id": x} for x in live], "workspaces": []}
+au.herdr, au.run = _herdr, lambda *a, **k: typed.append(a) or ""
+many = {f"T{i}": {"agent": "claude", "session": f"s{i}", "pane": f"p{i}"} for i in range(6)}
+try:
+    au.save(many)
+    def late(): m_ = au.load(); m_["T7"] = {"agent": "claude", "session": "s7", "pane": "p7"}; live.append("T7"); au.save(m_)
+    class Late(Scr):   # remembered while the popup waits for a key, then x
+        def getch(s):
+            if len(s.keys) == 2: late()
+            return super().getch()
+    au.ui(Late("xq"))
+    assert "T0" not in au.load() and "T7" in au.load(), au.load()
+    class Back(Scr):
+        def getch(s):
+            if len(s.keys) == 2: live.append("T1")
+            return super().getch()
+    au.ui(Back("\nq")); assert not typed, typed
+    s = Scr("jjjq"); s.erase = lambda: s.drawn.clear(); au.ui(s)
+    assert any("s5" in x and at == curses.A_REVERSE for x, at in s.drawn), s.drawn   # 4 lost, 3 rows
+    live = "down"; s = Scr("q"); au.ui(s); assert any("no server" in x for x, _ in s.drawn), s.drawn
+finally:
+    curses.curs_set, curses.use_default_colors = _cu
+    for k, v in _o.items(): setattr(au, k, v)
 # --- upgrade (the claude-restart port): the pure parts
 import json, time
 kb = {"bindings": [{"context": "Chat", "bindings": {"enter": "chat:newline", "alt+enter": "chat:submit", "shift+enter": "chat:submit", "ctrl+enter": "chat:submit"}},
@@ -170,6 +213,14 @@ try:
         au.setup("cron", write=False); assert False
     except RuntimeError:
         pass
+    _conf, _hb = au.CONF, au.HERDR   # a command that failed is said, and the exit code with it
+    au.CONF, au.HERDR = os.path.join(au.CR_STATE, "c", "env"), "/no/such/herdr"
+    try:
+        au.setup("herdr"); raise AssertionError("a failed setup passed")
+    except RuntimeError as x:
+        assert "plugin link" in str(x), x
+    finally:
+        au.CONF, au.HERDR = _conf, _hb
     au.RECORDS = os.path.join(au.CR_STATE, "sessions"); os.makedirs(au.RECORDS)
     open(os.path.join(au.RECORDS, "42.json"), "w").write('{"state": "working"}')
     _cp = au.claude_pid
@@ -378,6 +429,7 @@ try:
     open(os.path.join(au.CR_STATE, "model-a"), "w").write(f"opus {os.path.getsize(tr('a'))} 0")
     assert [au.models_due() for _ in range(3)] == [0, 0, 1] and files() == ["upgrade.lock"] and not box_, (said, box_)
     open(os.path.join(au.CR_STATE, "model-gone"), "w").write("opus 0 0")
+    open(os.path.join(au.CR_STATE, "model-a"), "w").close()   # an empty file ended every pass
     assert au.models_due() == 0 and files() == ["upgrade.lock"]   # its session ended
     n = os.path.getsize(tr("b"))   # a reply or a tool result quoting the line is no pick
     add("b", {"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-6", "content": [{"type": "text", "text": "<local-command-stdout>Set model to `Opus 5.6`"}]}})

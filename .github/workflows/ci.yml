@@ -17,4 +17,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: python test_agent_upgrade.py
+      - uses: actions/setup-python@v6   # the oldest Python 3 still in common distros
+        with:
+          python-version: "3.10"
+      - run: python test_agent_upgrade.py
       - run: python -m json.tool .claude-plugin/plugin.json >/dev/null && python -m json.tool .claude-plugin/marketplace.json >/dev/null && python -m json.tool hooks/hooks.json >/dev/null

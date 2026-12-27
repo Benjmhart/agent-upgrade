@@ -73,15 +73,22 @@ def load():
 
 def save(mem):
     os.makedirs(STATE_DIR, exist_ok=True)
-    tmp = MEMORY + ".tmp"
+    tmp = f"{MEMORY}.{os.getpid()}.tmp"   # its own: herdr's events run several of these at once
     with open(tmp, "w") as f:
         json.dump(mem, f, indent=1, sort_keys=True)
     os.replace(tmp, MEMORY)
 
 
+def forget(terms):
+    """Drop these terminals from the memory as it is now: `remember` may have added agents since it was last read."""
+    if terms:
+        mem = load()
+        save({t: r for t, r in mem.items() if t not in terms})
+
+
 def flags(agent, pane):
-    """The agent's own flags (permission mode, model ...) from its command line, minus its old session choice. Linux
-    only (/proc); elsewhere the resume runs with none."""
+    """The agent's own flags (permission mode, model ...) from its command line, minus its old session choice; None when
+    its process was not found. Linux only (/proc); elsewhere the resume runs with none."""
     for e in os.listdir("/proc") if os.path.isdir("/proc") else []:
         if not e.isdigit():
             continue
@@ -89,12 +96,12 @@ def flags(agent, pane):
             env = open(f"/proc/{e}/environ", "rb").read().split(b"\0")
             if f"HERDR_PANE_ID={pane}".encode() not in env:
                 continue
-            argv = [a.decode() for a in open(f"/proc/{e}/cmdline", "rb").read().split(b"\0") if a]
+            argv = [a.decode(errors="replace") for a in open(f"/proc/{e}/cmdline", "rb").read().split(b"\0") if a]
         except OSError:
             continue
         if argv and os.path.basename(argv[0]) == agent:
             return opts(clean(agent, argv[1:])) if agent == "claude" else clean(agent, argv[1:])
-    return []
+    return None
 
 
 def clean(agent, args):
@@ -177,8 +184,8 @@ def remember():
         old = mem.get(t, {})
         rec = {"agent": a.get("agent"), "session": s, "pane": a["pane_id"], "cwd": a.get("cwd"),
                "workspace": a.get("workspace_id"), "seen": time.time()}
-        rec["flags"] = flags(rec["agent"], a["pane_id"]) if old.get("session") != rec["session"] or "flags" not in old \
-            else old["flags"]
+        same = old.get("session") == rec["session"] and old.get("flags") is not None
+        rec["flags"] = old["flags"] if same else flags(rec["agent"], a["pane_id"])   # None: looked for again next time
         mem[t] = rec
     save(mem)
     return mem
@@ -186,7 +193,7 @@ def remember():
 
 def lost(mem=None, panes=None, agents=None):
     """[(terminal id, record, pane id now)] for terminals that ran an agent and still exist without it. Terminals that
-    are gone (pane closed) drop out of the memory."""
+    are gone (pane closed) drop out of the memory; not when herdr shows no pane at all (it is still starting)."""
     mem = load() if mem is None else mem
     panes = herdr("pane", "list")["panes"] if panes is None else panes
     agents = herdr("agent", "list")["agents"] if agents is None else agents
@@ -195,7 +202,7 @@ def lost(mem=None, panes=None, agents=None):
     parked = parked_sessions()
     out = [(t, r, by_term[t]["pane_id"]) for t, r in mem.items()
            if t in by_term and t not in alive and r.get("session") not in parked]
-    for t in [t for t in mem if t not in by_term]:
+    for t in [t for t in mem if panes and t not in by_term]:
         del mem[t]
     return out
 
@@ -238,26 +245,45 @@ def resume(rec, pane):
 
 
 # --- the popup ---------------------------------------------------------------------------------------------------
+def lost_now():
+    """lost() from the memory as saved, the closed terminals dropped from it."""
+    mem = load()
+    had = set(mem)
+    rows = lost(mem)
+    forget(had - set(mem))
+    return rows
+
+
 def ui(scr):
     import curses
     curses.curs_set(0)
     curses.use_default_colors()
     sel, msg = 0, ""
+    failed = (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired)   # herdr slow, or a pane gone
+
+    def put(y, x, s, attr=0):   # an error of several lines must not end the popup
+        try:
+            scr.addnstr(y, x, " ".join(s.split("\n")), max(0, scr.getmaxyx()[1] - x - 1), attr)
+        except curses.error:
+            pass
+
     while True:
-        mem = load()
-        rows = lost(mem)
-        save(mem)
-        ws = workspaces()
+        try:
+            rows, none = lost_now(), "None: every terminal that ran an agent still runs it."
+        except failed as x:
+            rows, none = [], f"herdr did not answer; r: try again ({x})"
+        ws = workspaces() if rows else {}
         scr.erase()
-        h, w = scr.getmaxyx()
-        scr.addnstr(0, 0, f"Lost agents: {len(rows)}  ·  enter: resume in its pane  ·  x: forget  ·  r: refresh  ·  q: quit", w - 1)
+        h = scr.getmaxyx()[0]
+        put(0, 0, f"Lost agents: {len(rows)}  ·  enter: resume in its pane  ·  x: forget  ·  r: refresh  ·  q: quit")
         if not rows:
-            scr.addnstr(2, 2, "None: every terminal that ran an agent still runs it.", w - 3)
+            put(2, 2, none)
         sel = max(0, min(sel, len(rows) - 1))
-        for i, (t, rec, pane) in enumerate(rows[: h - 3]):
-            scr.addnstr(2 + i, 1, line(rec, pane, ws), w - 2, curses.A_REVERSE if i == sel else 0)
-        if msg:
-            scr.addnstr(h - 1, 0, msg, w - 1)
+        n = max(1, h - 3)
+        top = max(0, sel - n + 1)   # the selected one is always in view
+        for i, (t, rec, pane) in enumerate(rows[top:top + n]):
+            put(2 + i, 1, line(rec, pane, ws), curses.A_REVERSE if top + i == sel else 0)
+        put(h - 1, 0, msg)
         scr.refresh()
         c = scr.getch()
         msg = ""
@@ -269,12 +295,14 @@ def ui(scr):
             sel -= 1
         elif c in (10, 13, curses.KEY_ENTER) and rows:
             t, rec, pane = rows[sel]
-            msg = resume(rec, pane)
+            try:   # looked up again: the popup may have stood open while the agent came back, and would get the text
+                msg = resume(rec, pane) if (t, pane) in [(a, p) for a, _, p in lost_now()] else "it is back, or its pane is gone"
+            except failed as x:
+                msg = f"not resumed: {x}"
             if not msg:
                 return
         elif c == ord("x") and rows:
-            mem.pop(rows[sel][0], None)
-            save(mem)
+            forget({rows[sel][0]})
 
 
 # --- upgrade: Claude Code ----------------------------------------------------------------------------------------
@@ -787,7 +815,7 @@ def subagent_why(d, now):
             if now - os.stat(f).st_mtime >= 120:
                 continue
             m = re.search(rb'"timestamp":"([^"]*)"', open(f, "rb").read(65536))
-            t = datetime.fromisoformat(m.group(1).decode()).timestamp()
+            t = datetime.fromisoformat(m.group(1).decode().replace("Z", "+00:00")).timestamp()
         except (OSError, AttributeError, ValueError):
             continue
         if now - t > 120:
@@ -1385,7 +1413,10 @@ def models_due():
     live, bad = {sid: (pane, name) for pane, sid, name in model_sessions()}, 0
     for f in todo:
         sid = os.path.basename(f)[len("model-"):]
-        want, at, tries = (open(f).read().split() + ["0", "0"])[:3]
+        want, at, tries = (open(f).read().split() + ["0", "0", "0"])[:3]
+        if not want[0].isalpha():   # an empty file (a full disk): it would end every pass from here on
+            os.remove(f)
+            continue
         if sid not in live:
             if not any(sess(os.path.basename(x)[:-5], "sessionId") == sid and alive(os.path.basename(x)[:-5])
                        for x in glob.glob(f"{CLAUDE}/sessions/*.json")):
@@ -1666,11 +1697,20 @@ def setup(kind, write=True):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "w").write(c)
             echo(f"wrote {p}")
+        bad = []
         for c in cmds:
-            r = subprocess.run(c, capture_output=True, text=True)
-            echo(f"{' '.join(c)}: {'ok' if r.returncode == 0 else (r.stderr or r.stdout).strip()}")
+            try:
+                r = subprocess.run(c, capture_output=True, text=True)
+                why = "" if r.returncode == 0 else (r.stderr or r.stdout).strip() or f"exit {r.returncode}"
+            except OSError as x:
+                why = str(x)
+            echo(f"{' '.join(c)}: {why or 'ok'}")
+            if why and c[1] != "unload":   # nothing loaded yet on a first setup
+                bad.append(" ".join(c))
         echo(f"runs {me}" + ("" if me.startswith(os.path.join(CR_STATE, "current")) else
                              " (this version's own path: re-run setup after updating the plugin)"))
+        if bad:
+            raise RuntimeError(f"setup is not done, failed: {'; '.join(bad)}")
     return files
 
 
@@ -1694,18 +1734,14 @@ def main(cmd, args):
     if cmd == "remember":
         remember()
     elif cmd == "lost":
-        mem = remember()
-        rows = lost(mem)
-        save(mem)
+        remember()
+        rows = lost_now()
         ws = workspaces()
         for t, rec, pane in rows:
             print(line(rec, pane, ws))
         sys.exit(1 if rows else 0)
     elif cmd == "forget" and args:
-        mem = load()
-        for t in [t for t, r in mem.items() if r.get("pane") == args[0]]:
-            del mem[t]
-        save(mem)
+        forget({t for t, r in load().items() if r.get("pane") == args[0]})
     elif cmd == "ui":
         import curses
         curses.wrapper(ui)
