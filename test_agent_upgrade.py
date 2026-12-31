@@ -438,6 +438,10 @@ try:
     for bad in ("opus; rm x", "a b", "-x", "/restart"):
         try: au.models(bad); raise AssertionError(bad)
         except RuntimeError: pass
+    au.model_sessions = lambda: []   # none found (herdr out of reach too): said, not an empty list and exit 0
+    for a_ in ((), ("opus",)):
+        try: au.models(*a_); raise AssertionError(a_)
+        except RuntimeError as e: assert "no Claude session" in str(e)
 finally:
     au.time.sleep = _sl
     for k, v in _sv.items(): setattr(au, k, v)

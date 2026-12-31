@@ -1455,6 +1455,8 @@ def models(name="", dry=False):
     if not os.path.isdir("/proc"):
         raise RuntimeError("models reads /proc: Linux only")
     rows = model_sessions()
+    if not rows:
+        raise RuntimeError("models: no Claude session found in a herdr or tmux pane")
     if not name or dry:
         for pane, sid, ws in rows:
             f = transcript(sid)
